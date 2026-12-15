@@ -10,6 +10,13 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 ### Adicionado
 - Esquema de versionamento sincronizado (`scripts/bump-version.mjs`) entre `package.json`, `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml`.
 - Workflows do GitHub Actions para CI (`ci.yml`) e Release automático via tags `v*` (`release.yml`).
+- Exibição da versão atual do aplicativo no cabeçalho do painel de Configurações.
+- Testes unitários iniciais em `src-tauri/src/config.rs`.
+
+### Melhorado
+- Fallback automático para `app_config_dir()` ao salvar `config.json` e `leitura_tela.txt` quando instalado em pastas protegidas (ex.: `Program Files`).
+- Preservação do `checkIntervalMs` customizado por aba ao salvar configurações pela interface.
+- Padronização de formatação do código Rust com `cargo fmt`.
 
 ## [1.0.0] - 2026-12-14
 

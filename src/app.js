@@ -57,7 +57,11 @@ listen('screen-dumped', ({ payload }) => {
 
 listen('tabs-updated', ({ payload }) => {
   currentState = payload;
-  const { tabs, activeTabId: actId, splitTabId, presets, alertsEnabled, onSecondDesktop, alertHistory } = payload;
+  const { appVersion, tabs, activeTabId: actId, splitTabId, presets, alertsEnabled, onSecondDesktop, alertHistory } = payload;
+  if (appVersion) {
+    const verEl = document.getElementById('appVersionBadge');
+    if (verEl) verEl.textContent = 'v' + appVersion;
+  }
   alertsOn = alertsEnabled;
   activeTabId = actId || null;
 
@@ -288,15 +292,19 @@ function salvarConfiguracoes() {
     }))
     .filter((p) => p.url);
 
+  const existingTabs = (currentState && currentState.tabs) || [];
   const cards = document.querySelectorAll('#cfgTabsContainer .card');
   const tabs = Array.from(cards).map((card) => {
     const splitCsv = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
+    const id = card.getAttribute('data-tab-id');
+    const existing = existingTabs.find((t) => t.id === id);
+    const checkIntervalMs = (existing && existing.monitor && existing.monitor.checkIntervalMs) || 5000;
     return {
-      id: card.getAttribute('data-tab-id'),
+      id,
       name: card.querySelector('.f-name').value.trim() || 'Jogo',
       url: card.querySelector('.f-url').value.trim(),
       monitor: {
-        checkIntervalMs: 5000,
+        checkIntervalMs,
         freezeMinutes: parseInt(card.querySelector('.f-freeze').value || '10', 10),
         numericSelector: card.querySelector('.f-selector').value.trim(),
         numericThreshold: parseInt(card.querySelector('.f-threshold').value || '50', 10),

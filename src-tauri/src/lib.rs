@@ -4,8 +4,8 @@ mod tray;
 mod win_desktop;
 
 use config::{
-    load_config, now_millis, resolve_dump_path, sanitize_id, save_config, AlertsConfig, AppConfig,
-    InitialTabConfig, TabMonitorConfig, TabPreset,
+    init_config_dir, load_config, now_millis, resolve_dump_path, sanitize_id, save_config,
+    AlertsConfig, AppConfig, InitialTabConfig, TabMonitorConfig, TabPreset,
 };
 use monitor::{build_monitor_script, build_screen_dump_script};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,10 @@ use tauri::{
     State, Url, WebviewUrl, WindowEvent,
 };
 use tray::{setup_tray, sync_taskbar_and_tray_alert};
-use win_desktop::{get_system_memory, get_total_memory_mb, move_main_window_to_desktop, set_keep_awake, turn_off_monitor};
+use win_desktop::{
+    get_system_memory, get_total_memory_mb, move_main_window_to_desktop, set_keep_awake,
+    turn_off_monitor,
+};
 
 const TOPBAR_HEIGHT: f64 = 72.0;
 
@@ -74,6 +77,7 @@ struct AlertHistoryItem {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiStateDto {
+    app_version: String,
     tabs: Vec<TabDto>,
     active_tab_id: Option<String>,
     split_tab_id: Option<String>,
@@ -231,7 +235,10 @@ fn trigger_alert_internal(
     }
 
     if !tg_token.trim().is_empty() && !tg_chat.trim().is_empty() {
-        let tg_url = format!("https://api.telegram.org/bot{}/sendMessage", tg_token.trim());
+        let tg_url = format!(
+            "https://api.telegram.org/bot{}/sendMessage",
+            tg_token.trim()
+        );
         let body = json!({
             "chat_id": tg_chat.trim(),
             "text": format!("{}\n{}", header, message)
@@ -250,8 +257,12 @@ fn save_screen_dump_internal(
 ) -> Result<String, String> {
     let path = resolve_dump_path();
     let mut output = String::new();
-    output.push_str(&format!("=== IDLEDECK - LEITURA DA ABA: {} ===\n\n", tab_name));
-    output.push_str("=== 1. ELEMENTOS COM NÚMEROS (TEXTO ---> SELETOR CSS PARA O config.json) ===\n");
+    output.push_str(&format!(
+        "=== IDLEDECK - LEITURA DA ABA: {} ===\n\n",
+        tab_name
+    ));
+    output
+        .push_str("=== 1. ELEMENTOS COM NÚMEROS (TEXTO ---> SELETOR CSS PARA O config.json) ===\n");
     if numeric_elements.is_empty() {
         output.push_str("(Nenhum elemento numérico visível encontrado no HTML)\n");
     } else {
@@ -458,7 +469,10 @@ fn apply_layout(app: &AppHandle, state: &State<AppState>) {
             if let Some(wv) = app.get_webview(right_id) {
                 let _ = wv.set_bounds(Rect {
                     position: Position::Logical(LogicalPosition::new(half, TOPBAR_HEIGHT)),
-                    size: Size::Logical(LogicalSize::new((avail_width - half).max(0.0), game_height)),
+                    size: Size::Logical(LogicalSize::new(
+                        (avail_width - half).max(0.0),
+                        game_height,
+                    )),
                 });
             }
         }
@@ -495,6 +509,7 @@ pub(crate) fn emit_ui_state(app: &AppHandle, state: &State<AppState>) {
             .collect();
 
         UiStateDto {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
             tabs: tabs_dto,
             active_tab_id: guard.active_tab_id.clone(),
             split_tab_id: guard.split_tab_id.clone(),
@@ -634,7 +649,11 @@ async fn set_panel_open(
     {
         let mut guard = state.0.lock().unwrap();
         guard.panel_open = open;
-        guard.drawer_width = if open { drawer_width.unwrap_or(0.0) } else { 0.0 };
+        guard.drawer_width = if open {
+            drawer_width.unwrap_or(0.0)
+        } else {
+            0.0
+        };
     }
     apply_layout(&app, &state);
     Ok(())
@@ -820,13 +839,7 @@ async fn create_tab(
     };
 
     spawn_tab_webview(
-        &app,
-        &tab_id,
-        &tab_name,
-        &final_url,
-        1.0,
-        &monitor,
-        cooldown,
+        &app, &tab_id, &tab_name, &final_url, 1.0, &monitor, cooldown,
     )?;
 
     {
@@ -1149,27 +1162,28 @@ async fn trigger_alert(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let config = load_config();
-    let alerts_enabled = config.alerts.enabled;
-
-    let initial_state = AppState(Mutex::new(InnerState {
-        config,
-        tabs: Vec::new(),
-        active_tab_id: None,
-        split_tab_id: None,
-        alerts_enabled,
-        blackout: false,
-        panel_open: false,
-        drawer_width: 0.0,
-        on_second_desktop: false,
-        dump_buffer: String::new(),
-        alert_history: Vec::new(),
-        http_client: reqwest::Client::new(),
-    }));
-
     let app = tauri::Builder::default()
-        .manage(initial_state)
         .setup(|app| {
+            if let Ok(dir) = app.path().app_config_dir() {
+                init_config_dir(dir);
+            }
+            let config = load_config();
+            let alerts_enabled = config.alerts.enabled;
+            let initial_state = AppState(Mutex::new(InnerState {
+                config,
+                tabs: Vec::new(),
+                active_tab_id: None,
+                split_tab_id: None,
+                alerts_enabled,
+                blackout: false,
+                panel_open: false,
+                drawer_width: 0.0,
+                on_second_desktop: false,
+                dump_buffer: String::new(),
+                alert_history: Vec::new(),
+                http_client: reqwest::Client::new(),
+            }));
+            app.manage(initial_state);
             set_keep_awake(true);
             setup_tray(app)?;
             Ok(())

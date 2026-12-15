@@ -310,8 +310,12 @@ mod platform {
     }
     pub fn set_keep_awake(_active: bool) {}
     pub fn turn_off_monitor() {}
-    pub fn get_total_memory_mb() -> u64 { 0 }
-    pub fn get_system_memory() -> (u64, u64, u32) { (0, 0, 0) }
+    pub fn get_total_memory_mb() -> u64 {
+        0
+    }
+    pub fn get_system_memory() -> (u64, u64, u32) {
+        (0, 0, 0)
+    }
 }
 
 pub fn move_main_window_to_desktop(app: &AppHandle, target_index: usize) -> Result<(), String> {

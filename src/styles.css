@@ -339,6 +339,15 @@ input[type="text"]:focus, input[type="number"]:focus { border-color: var(--accen
   border-bottom: 1px solid var(--border);
 }
 .panel-head h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.version-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
 
 .card {
   background: var(--bg-surface);

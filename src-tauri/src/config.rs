@@ -2,8 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::PathBuf,
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+static APP_CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init_config_dir(dir: PathBuf) {
+    let _ = APP_CONFIG_DIR.set(dir);
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +179,11 @@ pub fn resolve_config_path() -> PathBuf {
     if PathBuf::from("../src-tauri").exists() {
         return PathBuf::from("../config.json");
     }
+
+    if let Some(app_dir) = APP_CONFIG_DIR.get() {
+        return app_dir.join("config.json");
+    }
+
     PathBuf::from("config.json")
 }
 
@@ -187,17 +199,33 @@ pub fn load_config() -> AppConfig {
 
 pub fn save_config(config: &AppConfig) {
     let path = resolve_config_path();
-    if let Ok(pretty) = serde_json::to_string_pretty(config) {
-        let _ = fs::write(&path, pretty);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    match serde_json::to_string_pretty(config) {
+        Ok(pretty) => {
+            if let Err(err) = fs::write(&path, pretty) {
+                eprintln!("Erro ao salvar config em {:?}: {}", path, err);
+            }
+        }
+        Err(err) => {
+            eprintln!("Erro ao serializar config: {}", err);
+        }
     }
 }
 
 pub fn resolve_dump_path() -> PathBuf {
-    if PathBuf::from("../config.json").exists() {
+    if PathBuf::from("../config.json").exists() || PathBuf::from("../src-tauri").exists() {
         return PathBuf::from("../leitura_tela.txt");
     }
     if PathBuf::from("config.json").exists() {
         return PathBuf::from("leitura_tela.txt");
+    }
+    if let Some(app_dir) = APP_CONFIG_DIR.get() {
+        let _ = fs::create_dir_all(app_dir);
+        return app_dir.join("leitura_tela.txt");
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -222,5 +250,27 @@ pub fn sanitize_id(raw: &str) -> String {
         clean
     } else {
         format!("tab-{}", clean)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_id_normalizes_and_prefixes() {
+        assert_eq!(sanitize_id("conta 1!"), "tab-conta-1-");
+        assert_eq!(sanitize_id("tab-main_2"), "tab-main_2");
+    }
+
+    #[test]
+    fn app_config_deserializes_with_defaults() {
+        let json = r#"{ "tabs": [{ "name": "Jogo", "url": "https://example.com" }] }"#;
+        let cfg: AppConfig = serde_json::from_str(json).expect("valid config json");
+        assert_eq!(cfg.tabs.len(), 1);
+        assert_eq!(cfg.tabs[0].zoom, 1.0);
+        assert_eq!(cfg.tabs[0].monitor.check_interval_ms, 5000);
+        assert_eq!(cfg.alerts.cooldown_minutes, 5);
+        assert!(cfg.alerts.enabled);
     }
 }
