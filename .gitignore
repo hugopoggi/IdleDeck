@@ -1,0 +1,14 @@
+# Dependencies & build artifacts
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+
+# Personal config & debug dumps
+config.json
+leitura_tela.txt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+*.log

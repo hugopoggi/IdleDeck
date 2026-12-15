@@ -1,0 +1,45 @@
+{
+  "window": {
+    "openOnSecondDesktop": false
+  },
+  "alerts": {
+    "enabled": true,
+    "sound": true,
+    "cooldownMinutes": 5,
+    "discordWebhookUrl": "",
+    "telegramBotToken": "",
+    "telegramChatId": ""
+  },
+  "presets": [
+    {
+      "name": "Browser Game",
+      "url": "https://example.com"
+    }
+  ],
+  "tabs": [
+    {
+      "id": "tab-main",
+      "name": "Conta 1",
+      "url": "https://example.com",
+      "zoom": 1.0,
+      "monitor": {
+        "checkIntervalMs": 5000,
+        "freezeMinutes": 10,
+        "numericSelector": "",
+        "numericThreshold": 50,
+        "numericLabel": "Recurso acabando",
+        "alertKeywords": [],
+        "disconnectKeywords": [
+          "Desconectado",
+          "Reconectar",
+          "Sessão expirada",
+          "Conexão perdida",
+          "Disconnected"
+        ],
+        "autoReloadOnDisconnect": false,
+        "autoReloadOnFreeze": false,
+        "scheduledReloadHours": 0
+      }
+    }
+  ]
+}
