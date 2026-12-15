@@ -10,10 +10,16 @@
     <!-- Linha 1: Abas -->
     <div class="row-tabs">
       <div id="tabsList" class="grupo"></div>
-      <button class="icon-only" title="Nova aba" onclick="abrirFormNovaAba()">
+      <button class="icon-only" title="Nova aba (Ctrl+T)" onclick="abrirFormNovaAba()">
         <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
+      <button id="btnReopenTab" class="icon-only" style="display: none;" title="Reabrir última aba fechada (Ctrl+Shift+T)" onclick="reabrirAbaFechada()">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+      </button>
       <div id="presetsList" class="grupo" style="margin-left: 4px;"></div>
+      <button id="btnCompact" class="icon-only" style="margin-left: auto;" title="Modo Compacto (ocultar/mostrar barra de ferramentas)" onclick="alternarModoCompacto()">
+        <svg class="ico" viewBox="0 0 24 24"><path d="m7 15 5-5 5 5"/><path d="M5 6h14"/></svg>
+      </button>
     </div>
 
     <!-- Linha 2: Navegação + Ferramentas -->
@@ -131,12 +137,22 @@
         </div>
         <div class="field">
           <label>Discord Webhook URL</label>
-          <input id="cfgDiscord" type="text" placeholder="https://discord.com/api/webhooks/..." />
+          <div class="secret-field">
+            <input id="cfgDiscord" type="password" placeholder="https://discord.com/api/webhooks/..." />
+            <button type="button" class="icon-only" title="Mostrar / Ocultar" onclick="toggleSecret('cfgDiscord', this)">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
         </div>
         <div class="grid-3">
           <div class="field">
             <label>Telegram Bot Token</label>
-            <input id="cfgTgToken" type="text" placeholder="123456:ABC..." />
+            <div class="secret-field">
+              <input id="cfgTgToken" type="password" placeholder="123456:ABC..." />
+              <button type="button" class="icon-only" title="Mostrar / Ocultar" onclick="toggleSecret('cfgTgToken', this)">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
           </div>
           <div class="field">
             <label>Telegram Chat ID</label>
@@ -179,6 +195,22 @@
       <div id="cfgTabsContainer" style="display:flex; flex-direction:column; gap:12px;"></div>
     </div>
   </div>
+
+  <div id="tabActionBar" class="tab-action-bar">
+    <span id="tabActionTitle" class="tab-action-title">Aba</span>
+    <div class="grupo">
+      <button class="btn-outline" onclick="executarAcaoAba('rename')">Renomear</button>
+      <button class="btn-outline" onclick="executarAcaoAba('reload')">Recarregar</button>
+      <button class="btn-outline" onclick="executarAcaoAba('split')">Dividir tela</button>
+      <button class="btn-outline" onclick="executarAcaoAba('mute')">Mutar / Desmutar</button>
+      <button class="btn-danger" onclick="executarAcaoAba('close')">Fechar</button>
+    </div>
+    <button class="icon-only" title="Cancelar (Esc)" onclick="fecharAcaoAba()">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
 
   <div id="blackout" onclick="desativarBlackout()">
     <span>IdleDeck em modo econômico — todas as abas continuam ativas</span>

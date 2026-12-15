@@ -17,6 +17,8 @@ pub fn init_config_dir(dir: PathBuf) {
 pub struct WindowConfig {
     #[serde(default)]
     pub open_on_second_desktop: bool,
+    #[serde(default)]
+    pub compact_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,5 +274,6 @@ mod tests {
         assert_eq!(cfg.tabs[0].monitor.check_interval_ms, 5000);
         assert_eq!(cfg.alerts.cooldown_minutes, 5);
         assert!(cfg.alerts.enabled);
+        assert!(!cfg.window.compact_mode);
     }
 }

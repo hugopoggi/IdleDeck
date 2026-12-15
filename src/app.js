@@ -6,6 +6,9 @@ const SVG_VOL_OFF = '<svg class="ico" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6
 const SVG_BELL_ON = '<svg class="ico" style="width:12px;height:12px" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
 const SVG_BELL_OFF = '<svg class="ico" style="width:12px;height:12px" viewBox="0 0 24 24"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
 const SVG_CLOSE = '<svg class="ico" style="width:11px;height:11px" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+const SVG_EYE_OPEN = '<svg class="ico" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const SVG_EYE_OFF = '<svg class="ico" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+const SVG_CHEVRON = '<svg class="ico card-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
 
 let allMuted = false;
 let alertsOn = true;
@@ -14,6 +17,32 @@ let activeZoom = 1.0;
 let currentState = null;
 let openPanel = null;
 let dumpTimer = null;
+let toastTimer = null;
+let lastSeenAlertTs = 0;
+let draggedTabId = null;
+let actionTabId = null;
+
+function showToast(message, kind = 'info') {
+  const el = document.getElementById('toast');
+  if (!el || !message) return;
+  el.textContent = message;
+  el.className = 'toast visivel' + (kind === 'error' ? ' error' : kind === 'success' ? ' success' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.remove('visivel');
+  }, 2800);
+}
+
+function invokeSafe(cmd, args, successMsg) {
+  return invoke(cmd, args)
+    .then((res) => {
+      if (successMsg) showToast(successMsg, 'success');
+      return res;
+    })
+    .catch((err) => {
+      showToast(String(err || 'Erro ao executar comando'), 'error');
+    });
+}
 
 function formatMetric(n) {
   if (n === null || n === undefined) return '';
@@ -44,26 +73,63 @@ function tocarSomAlerta() {
 
 listen('play-alert-sound', tocarSomAlerta);
 
+listen('toast', ({ payload }) => {
+  if (payload && payload.message) {
+    showToast(payload.message, payload.kind || 'info');
+  }
+});
+
 listen('screen-dumped', ({ payload }) => {
   const btn = document.getElementById('btnDump');
   if (!btn) return;
   btn.textContent = 'Salvo em leitura_tela.txt';
   btn.title = payload;
+  showToast('Tela salva em leitura_tela.txt', 'success');
   clearTimeout(dumpTimer);
   dumpTimer = setTimeout(() => {
     btn.textContent = 'Ler tela da aba ativa';
   }, 3500);
 });
 
+function updateUnreadBadge() {
+  const items = (currentState && currentState.alertHistory) || [];
+  if (openPanel === 'log' && items.length > 0) {
+    lastSeenAlertTs = Math.max(lastSeenAlertTs, items[0].timestampMs || 0);
+  }
+  const unread = items.filter((it) => (it.timestampMs || 0) > lastSeenAlertTs).length;
+  const badge = document.getElementById('logBadge');
+  badge.textContent = unread > 99 ? '99+' : String(unread);
+  badge.classList.toggle('visivel', unread > 0);
+}
+
 listen('tabs-updated', ({ payload }) => {
   currentState = payload;
-  const { appVersion, tabs, activeTabId: actId, splitTabId, presets, alertsEnabled, onSecondDesktop, alertHistory } = payload;
+  const {
+    appVersion,
+    tabs,
+    activeTabId: actId,
+    splitTabId,
+    presets,
+    alertsEnabled,
+    onSecondDesktop,
+    compactMode,
+    canReopenTab,
+  } = payload;
+
   if (appVersion) {
     const verEl = document.getElementById('appVersionBadge');
     if (verEl) verEl.textContent = 'v' + appVersion;
   }
+
   alertsOn = alertsEnabled;
   activeTabId = actId || null;
+
+  document.body.classList.toggle('compact', Boolean(compactMode));
+  const btnCompact = document.getElementById('btnCompact');
+  if (btnCompact) btnCompact.classList.toggle('ativo', Boolean(compactMode));
+
+  const btnReopen = document.getElementById('btnReopenTab');
+  if (btnReopen) btnReopen.style.display = canReopenTab ? 'inline-flex' : 'none';
 
   document.getElementById('lblAlertsStatus').textContent = alertsOn ? 'Alertas globais ativos' : 'Alertas globais pausados';
   document.getElementById('btnAlertToggle').textContent = alertsOn ? 'Pausar' : 'Retomar';
@@ -72,10 +138,7 @@ listen('tabs-updated', ({ payload }) => {
   btnDesktop.classList.toggle('ativo', Boolean(onSecondDesktop));
   btnDesktop.title = onSecondDesktop ? 'Na 2ª Área de Trabalho (clique para voltar)' : 'Mover para 2ª Área de Trabalho';
 
-  const count = (alertHistory || []).length;
-  const badge = document.getElementById('logBadge');
-  badge.textContent = count > 99 ? '99+' : String(count);
-  badge.classList.toggle('visivel', count > 0);
+  updateUnreadBadge();
 
   const list = document.getElementById('tabsList');
   list.innerHTML = '';
@@ -88,15 +151,57 @@ listen('tabs-updated', ({ payload }) => {
       (tab.inSplit ? ' split' : '') +
       (tab.hasAlert ? ' has-alert' : '') +
       (!tab.alertsEnabled ? ' alerts-off' : '');
-    el.onclick = () => {
+    el.setAttribute('data-tab-id', tab.id);
+    el.draggable = true;
+
+    el.onclick = (e) => {
+      if (e.altKey) {
+        invokeSafe('set_split_tab', { tabId: tab.id });
+        return;
+      }
       if (openPanel === 'config') fecharPaineis();
-      invoke('select_tab', { tabId: tab.id });
+      invokeSafe('select_tab', { tabId: tab.id });
+    };
+
+    el.oncontextmenu = (e) => {
+      e.preventDefault();
+      abrirAcaoAba(tab);
+    };
+
+    el.ondragstart = (e) => {
+      draggedTabId = tab.id;
+      el.classList.add('dragging');
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    };
+    el.ondragover = (e) => {
+      if (!draggedTabId || draggedTabId === tab.id) return;
+      e.preventDefault();
+      el.classList.add('drag-over');
+    };
+    el.ondragleave = () => {
+      el.classList.remove('drag-over');
+    };
+    el.ondrop = (e) => {
+      e.preventDefault();
+      el.classList.remove('drag-over');
+      if (!draggedTabId || draggedTabId === tab.id) return;
+      const ids = tabs.map((t) => t.id);
+      const fromIdx = ids.indexOf(draggedTabId);
+      const toIdx = ids.indexOf(tab.id);
+      if (fromIdx === -1 || toIdx === -1) return;
+      ids.splice(fromIdx, 1);
+      ids.splice(toIdx, 0, draggedTabId);
+      invokeSafe('reorder_tabs', { tabIds: ids });
+    };
+    el.ondragend = () => {
+      draggedTabId = null;
+      list.querySelectorAll('.tab').forEach((n) => n.classList.remove('dragging', 'drag-over'));
     };
 
     if (tab.hasAlert && tab.lastAlertText) {
       el.title = tab.lastAlertText + ' (clique na aba para limpar)';
     } else {
-      el.title = tab.name;
+      el.title = `${tab.name} — Alt+Clique: dividir tela | Duplo clique: renomear | Botão direito: ações`;
     }
 
     const dot = document.createElement('span');
@@ -109,17 +214,30 @@ listen('tabs-updated', ({ payload }) => {
     bell.title = tab.alertsEnabled ? 'Silenciar alertas desta aba' : 'Ativar alertas desta aba';
     bell.onclick = (e) => {
       e.stopPropagation();
-      invoke('toggle_tab_alerts', { tabId: tab.id });
+      invokeSafe('toggle_tab_alerts', { tabId: tab.id });
     };
     el.appendChild(bell);
 
     const label = document.createElement('span');
     label.textContent = tab.name + (tab.inSplit ? ' (2)' : '');
+    label.ondblclick = (e) => {
+      e.stopPropagation();
+      iniciarRenomearAba(tab, label);
+    };
     el.appendChild(label);
 
     if (tab.liveMetric !== null && tab.liveMetric !== undefined) {
       const metric = document.createElement('span');
-      metric.className = 'tab-metric';
+      let metricCls = 'tab-metric';
+      const mon = tab.monitor || {};
+      if (mon.numericSelector && typeof mon.numericThreshold === 'number') {
+        if (tab.liveMetric <= mon.numericThreshold) {
+          metricCls += ' metric-danger';
+        } else if (tab.liveMetric <= mon.numericThreshold * 1.25) {
+          metricCls += ' metric-warn';
+        }
+      }
+      metric.className = metricCls;
       metric.textContent = formatMetric(tab.liveMetric);
       metric.title = 'Valor atual: ' + tab.liveMetric;
       el.appendChild(metric);
@@ -132,7 +250,7 @@ listen('tabs-updated', ({ payload }) => {
       close.title = 'Fechar aba';
       close.onclick = (e) => {
         e.stopPropagation();
-        invoke('close_tab', { tabId: tab.id });
+        fecharAba(tab.id);
       };
       el.appendChild(close);
     }
@@ -155,7 +273,7 @@ listen('tabs-updated', ({ payload }) => {
     const btn = document.createElement('button');
     btn.className = 'preset-chip';
     btn.textContent = '+ ' + p.name;
-    btn.onclick = () => invoke('create_tab', { name: p.name, url: p.url });
+    btn.onclick = () => invokeSafe('create_tab', { name: p.name, url: p.url });
     presetsEl.appendChild(btn);
   });
 
@@ -165,6 +283,90 @@ listen('tabs-updated', ({ payload }) => {
     renderLogPanel();
   }
 });
+
+function iniciarRenomearAba(tab, labelEl) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'tab-rename-input';
+  input.value = tab.name;
+
+  let finished = false;
+  const finish = (commit) => {
+    if (finished) return;
+    finished = true;
+    const nextName = input.value.trim();
+    if (commit && nextName && nextName !== tab.name) {
+      invokeSafe('rename_tab', { tabId: tab.id, name: nextName }, 'Aba renomeada');
+    } else {
+      labelEl.textContent = tab.name + (tab.inSplit ? ' (2)' : '');
+      if (input.parentNode) input.replaceWith(labelEl);
+    }
+  };
+
+  input.onclick = (e) => e.stopPropagation();
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      finish(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+    }
+  };
+  input.onblur = () => finish(true);
+
+  labelEl.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function abrirAcaoAba(tab) {
+  actionTabId = tab.id;
+  document.getElementById('tabActionTitle').textContent = tab.name;
+  document.getElementById('tabActionBar').classList.add('visivel');
+}
+
+function fecharAcaoAba() {
+  actionTabId = null;
+  document.getElementById('tabActionBar').classList.remove('visivel');
+}
+
+function executarAcaoAba(acao) {
+  const id = actionTabId;
+  fecharAcaoAba();
+  if (!id) return;
+
+  if (acao === 'rename') {
+    const tab = currentState && currentState.tabs.find((t) => t.id === id);
+    const tabEl = document.querySelector(`.tab[data-tab-id="${CSS.escape(id)}"]`);
+    const labelEl = tabEl && tabEl.querySelector('span:not(.tab-dot):not(.tab-icon-btn):not(.tab-metric)');
+    if (tab && labelEl) iniciarRenomearAba(tab, labelEl);
+  } else if (acao === 'reload') {
+    invokeSafe('reload_tab', { tabId: id }, 'Recarregando aba');
+  } else if (acao === 'split') {
+    invokeSafe('set_split_tab', { tabId: id });
+  } else if (acao === 'mute') {
+    invokeSafe('toggle_mute_tab', { tabId: id });
+  } else if (acao === 'close') {
+    fecharAba(id);
+  }
+}
+
+function fecharAba(tabId) {
+  if (!currentState || (currentState.tabs || []).length <= 1) {
+    showToast('Mantenha pelo menos 1 aba aberta', 'error');
+    return;
+  }
+  invokeSafe('close_tab', { tabId }, 'Aba fechada — Ctrl+Shift+T para reabrir');
+}
+
+function reabrirAbaFechada() {
+  invokeSafe('reopen_closed_tab', {}, 'Aba reaberta');
+}
+
+function alternarModoCompacto() {
+  invokeSafe('toggle_compact_mode', {});
+}
 
 function alternarPainel(nome) {
   if (openPanel === nome) {
@@ -178,10 +380,13 @@ function alternarPainel(nome) {
   document.getElementById('btnLog').classList.toggle('ativo', nome === 'log');
 
   if (nome === 'log') {
-    invoke('set_panel_open', { open: true, drawerWidth: 340 });
+    const items = (currentState && currentState.alertHistory) || [];
+    lastSeenAlertTs = Math.max(lastSeenAlertTs, items[0]?.timestampMs || Date.now());
+    updateUnreadBadge();
+    invokeSafe('set_panel_open', { open: true, drawerWidth: 340 });
     renderLogPanel();
   } else {
-    invoke('set_panel_open', { open: true, drawerWidth: 0 });
+    invokeSafe('set_panel_open', { open: true, drawerWidth: 0 });
     renderConfigPanel();
   }
 }
@@ -193,7 +398,19 @@ function fecharPaineis() {
   document.getElementById('panelLog').classList.remove('visivel');
   document.getElementById('btnConfig').classList.remove('ativo');
   document.getElementById('btnLog').classList.remove('ativo');
-  invoke('set_panel_open', { open: false, drawerWidth: 0 });
+  invokeSafe('set_panel_open', { open: false, drawerWidth: 0 });
+}
+
+function selecionarAbaPorLog(tabId, tabName) {
+  const tabs = (currentState && currentState.tabs) || [];
+  const target =
+    (tabId && tabs.find((t) => t.id === tabId)) ||
+    tabs.find((t) => t.name === tabName);
+  if (!target) {
+    showToast('Esta aba não está mais aberta', 'error');
+    return;
+  }
+  invokeSafe('select_tab', { tabId: target.id });
 }
 
 function renderLogPanel() {
@@ -203,16 +420,43 @@ function renderLogPanel() {
     el.innerHTML = '<div class="log-empty">Nenhum alerta registrado nesta sessão.</div>';
     return;
   }
-  el.innerHTML = items.map((it) => {
-    const hora = new Date(it.timestampMs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    return `<div class="log-item">
-      <div class="log-top">
-        <span class="log-tab">${escapeHtml(it.tabName)}</span>
-        <span class="log-time">${hora}</span>
-      </div>
-      <div class="log-msg"><strong>${escapeHtml(it.title)}:</strong> ${escapeHtml(it.message)}</div>
-    </div>`;
-  }).join('');
+  el.innerHTML = items
+    .map((it, idx) => {
+      const hora = new Date(it.timestampMs).toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      return `<div class="log-item clickable" data-log-idx="${idx}" title="Clique para ir até a aba">
+        <div class="log-top">
+          <span class="log-tab">${escapeHtml(it.tabName)}</span>
+          <span class="log-time">${hora}</span>
+        </div>
+        <div class="log-msg"><strong>${escapeHtml(it.title)}:</strong> ${escapeHtml(it.message)}</div>
+      </div>`;
+    })
+    .join('');
+
+  el.querySelectorAll('.log-item.clickable').forEach((node) => {
+    node.onclick = () => {
+      const idx = parseInt(node.getAttribute('data-log-idx'), 10);
+      const item = items[idx];
+      if (item) selecionarAbaPorLog(item.tabId, item.tabName);
+    };
+  });
+}
+
+function toggleSecret(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  const showing = inp.type === 'text';
+  inp.type = showing ? 'password' : 'text';
+  if (btn) btn.innerHTML = showing ? SVG_EYE_OPEN : SVG_EYE_OFF;
+}
+
+function toggleCardAccordion(headerEl) {
+  const card = headerEl.closest('.card-collapsible');
+  if (card) card.classList.toggle('collapsed');
 }
 
 function renderConfigPanel() {
@@ -229,37 +473,55 @@ function renderConfigPanel() {
   presetsCont.innerHTML = '';
   (currentState.presets || []).forEach((p) => adicionarLinhaPreset(p.name, p.url));
 
+  const tabs = currentState.tabs || [];
+  const collapseOthers = tabs.length > 2;
+
   const cont = document.getElementById('cfgTabsContainer');
-  cont.innerHTML = (currentState.tabs || []).map((t) => {
-    const m = t.monitor || {};
-    return `<div class="card" data-tab-id="${escapeHtml(t.id)}">
-      <div class="card-header"><h3>Aba: ${escapeHtml(t.name)}</h3></div>
-      <div class="grid-2">
-        <div class="field"><label>Nome</label><input class="f-name" type="text" value="${escapeHtml(t.name)}" /></div>
-        <div class="field"><label>URL</label><input class="f-url" type="text" value="${escapeHtml(t.url)}" /></div>
-      </div>
-      <div class="field">
-        <label>Seletor CSS do contador (ex: Pokébolas)</label>
-        <input class="f-selector" type="text" value="${escapeHtml(m.numericSelector || '')}" />
-      </div>
-      <div class="grid-3">
-        <div class="field"><label>Avisar abaixo de</label><input class="f-threshold" type="number" value="${m.numericThreshold ?? 50}" /></div>
-        <div class="field"><label>Rótulo do alerta</label><input class="f-label" type="text" value="${escapeHtml(m.numericLabel || 'Recurso acabando')}" /></div>
-        <div class="field"><label>Detectar travamento (min)</label><input class="f-freeze" type="number" min="0" value="${m.freezeMinutes ?? 10}" /></div>
-      </div>
-      <div class="grid-2">
-        <div class="field"><label>Palavras-chave de evento (vírgula)</label><input class="f-keywords" type="text" value="${escapeHtml((m.alertKeywords || []).join(', '))}" /></div>
-        <div class="field"><label>Palavras de desconexão (vírgula)</label><input class="f-disc" type="text" value="${escapeHtml((m.disconnectKeywords || []).join(', '))}" /></div>
-      </div>
-      <div class="grid-3" style="align-items:end;">
-        <div class="field"><label>Auto-reload agendado (horas, 0 = off)</label><input class="f-sched" type="number" min="0" value="${m.scheduledReloadHours ?? 0}" /></div>
-        <div class="checks" style="grid-column: span 2; padding-bottom: 5px;">
-          <label><input class="f-reload-disc" type="checkbox" ${m.autoReloadOnDisconnect ? 'checked' : ''} /> Recarregar ao desconectar</label>
-          <label><input class="f-reload-freeze" type="checkbox" ${m.autoReloadOnFreeze ? 'checked' : ''} /> Recarregar ao travar</label>
+  cont.innerHTML = tabs
+    .map((t) => {
+      const m = t.monitor || {};
+      const intervalSec = Math.max(1, Math.round((m.checkIntervalMs || 5000) / 1000));
+      const isCollapsed = collapseOthers && !t.active;
+      return `<div class="card card-collapsible${isCollapsed ? ' collapsed' : ''}" data-tab-id="${escapeHtml(t.id)}">
+        <div class="card-header" onclick="toggleCardAccordion(this)">
+          <h3>Aba: ${escapeHtml(t.name)}</h3>
+          ${SVG_CHEVRON}
         </div>
-      </div>
-    </div>`;
-  }).join('');
+        <div class="card-body">
+          <div class="grid-2">
+            <div class="field"><label>Nome</label><input class="f-name" type="text" value="${escapeHtml(t.name)}" /></div>
+            <div class="field"><label>URL</label><input class="f-url" type="text" value="${escapeHtml(t.url)}" /></div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Seletor CSS do contador (ex: Pokébolas)</label>
+              <input class="f-selector" type="text" value="${escapeHtml(m.numericSelector || '')}" />
+            </div>
+            <div class="field">
+              <label>Intervalo de checagem (seg)</label>
+              <input class="f-interval" type="number" min="1" value="${intervalSec}" />
+            </div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>Avisar abaixo de</label><input class="f-threshold" type="number" value="${m.numericThreshold ?? 50}" /></div>
+            <div class="field"><label>Rótulo do alerta</label><input class="f-label" type="text" value="${escapeHtml(m.numericLabel || 'Recurso acabando')}" /></div>
+            <div class="field"><label>Detectar travamento (min)</label><input class="f-freeze" type="number" min="0" value="${m.freezeMinutes ?? 10}" /></div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Palavras-chave de evento (vírgula)</label><input class="f-keywords" type="text" value="${escapeHtml((m.alertKeywords || []).join(', '))}" /></div>
+            <div class="field"><label>Palavras de desconexão (vírgula)</label><input class="f-disc" type="text" value="${escapeHtml((m.disconnectKeywords || []).join(', '))}" /></div>
+          </div>
+          <div class="grid-3" style="align-items:end;">
+            <div class="field"><label>Auto-reload agendado (horas, 0 = off)</label><input class="f-sched" type="number" min="0" value="${m.scheduledReloadHours ?? 0}" /></div>
+            <div class="checks" style="grid-column: span 2; padding-bottom: 5px;">
+              <label><input class="f-reload-disc" type="checkbox" ${m.autoReloadOnDisconnect ? 'checked' : ''} /> Recarregar ao desconectar</label>
+              <label><input class="f-reload-freeze" type="checkbox" ${m.autoReloadOnFreeze ? 'checked' : ''} /> Recarregar ao travar</label>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
 }
 
 function adicionarLinhaPreset(name = '', url = '') {
@@ -281,30 +543,28 @@ function salvarConfiguracoes() {
     cooldownMinutes: parseInt(document.getElementById('cfgCooldown').value || '5', 10),
     discordWebhookUrl: document.getElementById('cfgDiscord').value.trim(),
     telegramBotToken: document.getElementById('cfgTgToken').value.trim(),
-    telegramChatId: document.getElementById('cfgTgChat').value.trim()
+    telegramChatId: document.getElementById('cfgTgChat').value.trim(),
   };
 
   const presetRows = document.querySelectorAll('#cfgPresetsContainer .preset-row');
   const presets = Array.from(presetRows)
     .map((row) => ({
       name: row.querySelector('.p-name').value.trim(),
-      url: row.querySelector('.p-url').value.trim()
+      url: row.querySelector('.p-url').value.trim(),
     }))
     .filter((p) => p.url);
 
-  const existingTabs = (currentState && currentState.tabs) || [];
   const cards = document.querySelectorAll('#cfgTabsContainer .card');
   const tabs = Array.from(cards).map((card) => {
     const splitCsv = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
     const id = card.getAttribute('data-tab-id');
-    const existing = existingTabs.find((t) => t.id === id);
-    const checkIntervalMs = (existing && existing.monitor && existing.monitor.checkIntervalMs) || 5000;
+    const intervalSec = Math.max(1, parseInt(card.querySelector('.f-interval').value || '5', 10));
     return {
       id,
       name: card.querySelector('.f-name').value.trim() || 'Jogo',
       url: card.querySelector('.f-url').value.trim(),
       monitor: {
-        checkIntervalMs,
+        checkIntervalMs: intervalSec * 1000,
         freezeMinutes: parseInt(card.querySelector('.f-freeze').value || '10', 10),
         numericSelector: card.querySelector('.f-selector').value.trim(),
         numericThreshold: parseInt(card.querySelector('.f-threshold').value || '50', 10),
@@ -313,12 +573,12 @@ function salvarConfiguracoes() {
         disconnectKeywords: splitCsv(card.querySelector('.f-disc').value),
         autoReloadOnDisconnect: card.querySelector('.f-reload-disc').checked,
         autoReloadOnFreeze: card.querySelector('.f-reload-freeze').checked,
-        scheduledReloadHours: parseInt(card.querySelector('.f-sched').value || '0', 10)
-      }
+        scheduledReloadHours: parseInt(card.querySelector('.f-sched').value || '0', 10),
+      },
     };
   });
 
-  invoke('save_app_settings', { payload: { alerts, presets, tabs } }).then(() => {
+  invokeSafe('save_app_settings', { payload: { alerts, presets, tabs } }, 'Configurações salvas').then(() => {
     fecharPaineis();
   });
 }
@@ -334,21 +594,24 @@ function ajustarZoom(delta) {
 
 function definirZoom(val) {
   if (!activeTabId) return;
-  invoke('set_tab_zoom', { tabId: activeTabId, zoom: val });
+  invokeSafe('set_tab_zoom', { tabId: activeTabId, zoom: val });
 }
 
 function lerTela() {
   const btn = document.getElementById('btnDump');
   if (btn) btn.textContent = 'Lendo...';
-  invoke('dump_active_screen');
+  invokeSafe('dump_active_screen');
 }
 
 function navegar() {
   const url = document.getElementById('urlInput').value;
-  invoke('navigate_active', { url });
+  invokeSafe('navigate_active', { url });
 }
 
 function abrirFormNovaAba() {
+  if (document.body.classList.contains('compact')) {
+    alternarModoCompacto();
+  }
   document.getElementById('normalTools').style.display = 'none';
   document.getElementById('newTabBar').style.display = 'flex';
   document.getElementById('newName').value = '';
@@ -365,54 +628,114 @@ function confirmarNovaAba() {
   const name = document.getElementById('newName').value;
   const url = document.getElementById('newUrl').value;
   if (!url.trim()) return;
-  invoke('create_tab', { name, url });
+  invokeSafe('create_tab', { name, url });
   fecharFormNovaAba();
 }
 
 function alternarMuteGeral() {
   allMuted = !allMuted;
   document.getElementById('btnMuteAll').classList.toggle('ativo', allMuted);
-  invoke('toggle_mute_all', { mute: allMuted });
+  invokeSafe('toggle_mute_all', { mute: allMuted }, allMuted ? 'Todas as abas mutadas' : 'Áudio restaurado');
 }
 
 function alternarAlertas() {
   alertsOn = !alertsOn;
-  invoke('toggle_alerts', { enabled: alertsOn });
+  invokeSafe('toggle_alerts', { enabled: alertsOn });
 }
 
 function testarAlerta() {
-  invoke('trigger_alert', {
+  invokeSafe('trigger_alert', {
     tabId: activeTabId,
     tabName: 'IDLEDECK',
     title: 'Teste de Alerta',
     message: 'Notificações configuradas e ativas.',
-    force: true
+    force: true,
   });
 }
 
 function ativarBlackout() {
   fecharPaineis();
   document.getElementById('blackout').classList.add('visivel');
-  invoke('toggle_blackout', { active: true });
+  invokeSafe('toggle_blackout', { active: true });
 }
 
 function desativarBlackout() {
   document.getElementById('blackout').classList.remove('visivel');
-  invoke('toggle_blackout', { active: false });
+  invokeSafe('toggle_blackout', { active: false });
 }
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.getElementById('blackout').classList.contains('visivel')) {
       desativarBlackout();
+    } else if (document.getElementById('tabActionBar').classList.contains('visivel')) {
+      fecharAcaoAba();
+    } else if (document.getElementById('newTabBar').style.display === 'flex') {
+      fecharFormNovaAba();
     } else if (openPanel) {
       fecharPaineis();
     }
+    return;
+  }
+
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  if (!e.ctrlKey || e.altKey) return;
+
+  const tabs = (currentState && currentState.tabs) || [];
+
+  if (e.key >= '1' && e.key <= '9') {
+    const idx = parseInt(e.key, 10) - 1;
+    if (tabs[idx]) {
+      e.preventDefault();
+      invokeSafe('select_tab', { tabId: tabs[idx].id });
+    }
+    return;
+  }
+
+  if (e.key === 'Tab' && tabs.length > 1) {
+    e.preventDefault();
+    const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+    const step = e.shiftKey ? -1 : 1;
+    const nextIdx = (curIdx + step + tabs.length) % tabs.length;
+    invokeSafe('select_tab', { tabId: tabs[nextIdx].id });
+    return;
+  }
+
+  const lower = e.key.toLowerCase();
+  if (e.shiftKey && lower === 't') {
+    e.preventDefault();
+    reabrirAbaFechada();
+  } else if (lower === 't') {
+    e.preventDefault();
+    abrirFormNovaAba();
+  } else if (lower === 'r') {
+    e.preventDefault();
+    invokeSafe('reload_active');
+  } else if (lower === 'm') {
+    e.preventDefault();
+    invokeSafe('toggle_mute_active');
+  } else if (e.key === '\\') {
+    e.preventDefault();
+    invokeSafe('toggle_split');
+  } else if (e.key === '=' || e.key === '+') {
+    e.preventDefault();
+    ajustarZoom(0.1);
+  } else if (e.key === '-') {
+    e.preventDefault();
+    ajustarZoom(-0.1);
+  } else if (e.key === '0') {
+    e.preventDefault();
+    definirZoom(1.0);
+  } else if (e.key === ',') {
+    e.preventDefault();
+    alternarPainel('config');
   }
 });
 
 window.addEventListener('DOMContentLoaded', () => {
-  invoke('init_workspace');
+  invokeSafe('init_workspace');
 });
 
 function formatMem(mb) {

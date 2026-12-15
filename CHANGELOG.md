@@ -7,6 +7,19 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Adicionado
+- Atalhos de teclado completos (`Ctrl+1..9`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Ctrl+R`, `Ctrl+M`, `Ctrl+\`, `Ctrl++`/`-`/`0`, `Ctrl+T`, `Ctrl+Shift+T`, `Ctrl+,`).
+- Barra de ações rápidas por aba (botão direito), renomeação inline (duplo clique) e reordenação por arrastar e soltar (drag & drop).
+- Seleção direta da 2ª aba no Modo Dividir via `Alt+Clique` ou menu de ações da aba.
+- Botão e atalho (`Ctrl+Shift+T`) para reabrir abas fechadas recentemente.
+- Modo Compacto (`36px` de cabeçalho) com persistência em `config.json`.
+- Toasts de feedback na barra superior e campos de Discord Webhook / Telegram Token mascarados com alternância de visibilidade.
+- Campo editável de intervalo de checagem (em segundos) e cards recolhíveis no painel de Configurações.
+
+### Melhorado
+- Cores dinâmicas de alerta no Mini-HUD numérico (`.tab-metric`) quando próximo ou abaixo do limite configurado.
+- Gaveta de notificações interativa: clique no alerta para ir até a aba e contador de alertas não lidos no sininho.
+
 ## [1.1.0] - 2026-12-15
 
 ### Adicionado

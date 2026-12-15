@@ -23,6 +23,7 @@ use win_desktop::{
 };
 
 const TOPBAR_HEIGHT: f64 = 72.0;
+const COMPACT_TOPBAR_HEIGHT: f64 = 36.0;
 
 const BROWSER_ARGS: &str = concat!(
     "--disable-background-timer-throttling ",
@@ -69,6 +70,7 @@ struct TabDto {
 #[serde(rename_all = "camelCase")]
 struct AlertHistoryItem {
     timestamp_ms: u64,
+    tab_id: Option<String>,
     tab_name: String,
     title: String,
     message: String,
@@ -84,6 +86,8 @@ struct UiStateDto {
     presets: Vec<TabPreset>,
     alerts_enabled: bool,
     on_second_desktop: bool,
+    compact_mode: bool,
+    can_reopen_tab: bool,
     alerts_config: AlertsConfig,
     alert_history: Vec<AlertHistoryItem>,
 }
@@ -144,9 +148,40 @@ pub(crate) struct InnerState {
     pub panel_open: bool,
     pub drawer_width: f64,
     pub on_second_desktop: bool,
+    pub compact_mode: bool,
+    pub closed_tabs: Vec<InitialTabConfig>,
     pub dump_buffer: String,
     pub alert_history: Vec<AlertHistoryItem>,
     pub http_client: reqwest::Client,
+}
+
+fn sync_config_tabs(guard: &mut InnerState) {
+    guard.config.tabs = guard
+        .tabs
+        .iter()
+        .map(|t| InitialTabConfig {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            url: t.url.clone(),
+            zoom: t.zoom,
+            monitor: t.monitor.clone(),
+        })
+        .collect();
+}
+
+fn apply_tab_mute_js(app: &AppHandle, tab_id: &str, muted: bool) {
+    if let Some(wv) = app.get_webview(tab_id) {
+        let _ = wv.eval(&format!(
+            "if (window.__idleDeckSetMuted) {{ window.__idleDeckSetMuted({0}); }} else {{ document.querySelectorAll('audio,video').forEach(e => e.muted = {0}); }}",
+            muted
+        ));
+    }
+}
+
+fn emit_toast(app: &AppHandle, message: &str, kind: &str) {
+    if let Some(main_wv) = app.get_webview("main") {
+        let _ = main_wv.emit("toast", json!({ "message": message, "kind": kind }));
+    }
 }
 
 pub(crate) struct AppState(pub Mutex<InnerState>);
@@ -185,6 +220,9 @@ fn trigger_alert_internal(
         let allowed = force || (guard.alerts_enabled && tab_enabled);
 
         if allowed {
+            let resolved_tab_id = target_idx
+                .map(|i| guard.tabs[i].id.clone())
+                .or_else(|| tab_id.clone());
             if let Some(idx) = target_idx {
                 guard.tabs[idx].has_alert = true;
                 guard.tabs[idx].last_alert_text = Some(format!("{} — {}", title, message));
@@ -193,6 +231,7 @@ fn trigger_alert_internal(
                 0,
                 AlertHistoryItem {
                     timestamp_ms: now_millis(),
+                    tab_id: resolved_tab_id,
                     tab_name: tab_name.clone(),
                     title: title.clone(),
                     message: message.clone(),
@@ -417,9 +456,8 @@ fn apply_layout(app: &AppHandle, state: &State<AppState>) {
 
     let width = phys.width as f64 / scale;
     let height = phys.height as f64 / scale;
-    let game_height = (height - TOPBAR_HEIGHT).max(0.0);
 
-    let (tab_ids, active_id, split_id, hide_games, drawer_w) = {
+    let (tab_ids, active_id, split_id, hide_games, drawer_w, compact_mode) = {
         let guard = state.0.lock().unwrap();
         let ids: Vec<String> = guard.tabs.iter().map(|t| t.id.clone()).collect();
         (
@@ -432,8 +470,15 @@ fn apply_layout(app: &AppHandle, state: &State<AppState>) {
             } else {
                 0.0
             },
+            guard.compact_mode,
         )
     };
+    let topbar_h = if compact_mode {
+        COMPACT_TOPBAR_HEIGHT
+    } else {
+        TOPBAR_HEIGHT
+    };
+    let game_height = (height - topbar_h).max(0.0);
     let avail_width = (width - drawer_w).max(0.0);
 
     for id in &tab_ids {
@@ -460,7 +505,7 @@ fn apply_layout(app: &AppHandle, state: &State<AppState>) {
         if let Some(left_id) = &active_id {
             if let Some(wv) = app.get_webview(left_id) {
                 let _ = wv.set_bounds(Rect {
-                    position: Position::Logical(LogicalPosition::new(0.0, TOPBAR_HEIGHT)),
+                    position: Position::Logical(LogicalPosition::new(0.0, topbar_h)),
                     size: Size::Logical(LogicalSize::new(half, game_height)),
                 });
             }
@@ -468,7 +513,7 @@ fn apply_layout(app: &AppHandle, state: &State<AppState>) {
         if let Some(right_id) = &split_id {
             if let Some(wv) = app.get_webview(right_id) {
                 let _ = wv.set_bounds(Rect {
-                    position: Position::Logical(LogicalPosition::new(half, TOPBAR_HEIGHT)),
+                    position: Position::Logical(LogicalPosition::new(half, topbar_h)),
                     size: Size::Logical(LogicalSize::new(
                         (avail_width - half).max(0.0),
                         game_height,
@@ -479,7 +524,7 @@ fn apply_layout(app: &AppHandle, state: &State<AppState>) {
     } else if let Some(act_id) = &active_id {
         if let Some(wv) = app.get_webview(act_id) {
             let _ = wv.set_bounds(Rect {
-                position: Position::Logical(LogicalPosition::new(0.0, TOPBAR_HEIGHT)),
+                position: Position::Logical(LogicalPosition::new(0.0, topbar_h)),
                 size: Size::Logical(LogicalSize::new(avail_width, game_height)),
             });
         }
@@ -516,6 +561,8 @@ pub(crate) fn emit_ui_state(app: &AppHandle, state: &State<AppState>) {
             presets: guard.config.presets.clone(),
             alerts_enabled: guard.alerts_enabled,
             on_second_desktop: guard.on_second_desktop,
+            compact_mode: guard.compact_mode,
+            can_reopen_tab: !guard.closed_tabs.is_empty(),
             alerts_config: guard.config.alerts.clone(),
             alert_history: guard.alert_history.clone(),
         }
@@ -536,12 +583,7 @@ pub(crate) fn mute_all_internal(app: &AppHandle, state: &State<AppState>, mute: 
     };
 
     for id in ids {
-        if let Some(wv) = app.get_webview(&id) {
-            let _ = wv.eval(&format!(
-                "if (window.__idleDeckSetMuted) {{ window.__idleDeckSetMuted({0}); }} else {{ document.querySelectorAll('audio,video').forEach(e => e.muted = {0}); }}",
-                mute
-            ));
-        }
+        apply_tab_mute_js(app, &id, mute);
     }
 
     emit_ui_state(app, state);
@@ -749,17 +791,7 @@ async fn save_app_settings(
             }
         }
 
-        guard.config.tabs = guard
-            .tabs
-            .iter()
-            .map(|t| InitialTabConfig {
-                id: t.id.clone(),
-                name: t.name.clone(),
-                url: t.url.clone(),
-                zoom: t.zoom,
-                monitor: t.monitor.clone(),
-            })
-            .collect();
+        sync_config_tabs(&mut guard);
 
         guard.config.clone()
     };
@@ -792,6 +824,7 @@ async fn toggle_second_desktop(app: AppHandle, state: State<'_, AppState>) -> Re
     thread::spawn(move || {
         if let Err(err) = move_main_window_to_desktop(&app_clone, target_index) {
             eprintln!("Erro ao trocar área de trabalho: {}", err);
+            emit_toast(&app_clone, &err, "error");
             return;
         }
         let st = app_clone.state::<AppState>();
@@ -804,6 +837,12 @@ async fn toggle_second_desktop(app: AppHandle, state: State<'_, AppState>) -> Re
         };
         save_config(&updated_cfg);
         emit_ui_state(&app_clone, &st);
+        let msg = if target_index == 1 {
+            "Movido para a 2ª Área de Trabalho"
+        } else {
+            "Voltou para a 1ª Área de Trabalho"
+        };
+        emit_toast(&app_clone, msg, "info");
     });
 
     Ok(())
@@ -902,6 +941,19 @@ async fn close_tab(
 
     {
         let mut guard = state.0.lock().unwrap();
+        if let Some(tab) = guard.tabs.iter().find(|t| t.id == tab_id) {
+            let snapshot = InitialTabConfig {
+                id: tab.id.clone(),
+                name: tab.name.clone(),
+                url: tab.url.clone(),
+                zoom: tab.zoom,
+                monitor: tab.monitor.clone(),
+            };
+            guard.closed_tabs.push(snapshot);
+            if guard.closed_tabs.len() > 10 {
+                guard.closed_tabs.remove(0);
+            }
+        }
         guard.tabs.retain(|t| t.id != tab_id);
         if guard.split_tab_id.as_deref() == Some(&tab_id) {
             guard.split_tab_id = None;
@@ -1031,14 +1083,187 @@ async fn toggle_mute_active(app: AppHandle, state: State<'_, AppState>) -> Resul
     };
 
     if let Some((id, muted)) = target {
-        if let Some(wv) = app.get_webview(&id) {
-            let _ = wv.eval(&format!(
-                "if (window.__idleDeckSetMuted) {{ window.__idleDeckSetMuted({0}); }} else {{ document.querySelectorAll('audio,video').forEach(e => e.muted = {0}); }}",
-                muted
-            ));
+        apply_tab_mute_js(&app, &id, muted);
+    }
+
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn rename_tab(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+    name: String,
+) -> Result<(), String> {
+    let trimmed = name.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Nome da aba não pode ser vazio".to_string());
+    }
+
+    let updated_cfg = {
+        let mut guard = state.0.lock().unwrap();
+        let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return Err("Aba não encontrada".to_string());
+        };
+        tab.name = trimmed.clone();
+        sync_config_tabs(&mut guard);
+        guard.config.clone()
+    };
+
+    if let Some(wv) = app.get_webview(&tab_id) {
+        let name_json = serde_json::to_string(&trimmed).unwrap_or_else(|_| "\"Jogo\"".to_string());
+        let _ = wv.eval(&format!("window.__idleDeckTabName = {};", name_json));
+    }
+
+    save_config(&updated_cfg);
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn reorder_tabs(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_ids: Vec<String>,
+) -> Result<(), String> {
+    let updated_cfg = {
+        let mut guard = state.0.lock().unwrap();
+        let mut remaining = std::mem::take(&mut guard.tabs);
+        let mut ordered = Vec::with_capacity(remaining.len());
+
+        for id in tab_ids {
+            if let Some(pos) = remaining.iter().position(|t| t.id == id) {
+                ordered.push(remaining.remove(pos));
+            }
+        }
+        ordered.extend(remaining);
+        guard.tabs = ordered;
+        sync_config_tabs(&mut guard);
+        guard.config.clone()
+    };
+
+    save_config(&updated_cfg);
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_split_tab(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<(), String> {
+    {
+        let mut guard = state.0.lock().unwrap();
+        if !guard.tabs.iter().any(|t| t.id == tab_id) {
+            return Ok(());
+        }
+        if guard.split_tab_id.as_deref() == Some(&tab_id) {
+            guard.split_tab_id = None;
+        } else if guard.active_tab_id.as_deref() != Some(&tab_id) {
+            guard.split_tab_id = Some(tab_id);
         }
     }
 
+    apply_layout(&app, &state);
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn reload_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&tab_id) {
+        let _ = wv.reload();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn toggle_mute_tab(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<(), String> {
+    let muted = {
+        let mut guard = state.0.lock().unwrap();
+        let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return Ok(());
+        };
+        tab.muted = !tab.muted;
+        tab.muted
+    };
+
+    apply_tab_mute_js(&app, &tab_id, muted);
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn reopen_closed_tab(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (item, cooldown, tab_id) = {
+        let mut guard = state.0.lock().unwrap();
+        let Some(item) = guard.closed_tabs.pop() else {
+            return Err("Nenhuma aba fechada recentemente".to_string());
+        };
+        let id = if guard.tabs.iter().any(|t| t.id == item.id) {
+            format!("tab-{}", now_millis())
+        } else {
+            item.id.clone()
+        };
+        (item, guard.config.alerts.cooldown_minutes, id)
+    };
+
+    let zoom = item.zoom.clamp(0.5, 1.5);
+    spawn_tab_webview(
+        &app,
+        &tab_id,
+        &item.name,
+        &item.url,
+        zoom,
+        &item.monitor,
+        cooldown,
+    )?;
+
+    {
+        let mut guard = state.0.lock().unwrap();
+        guard.tabs.push(TabRecord {
+            id: tab_id.clone(),
+            name: item.name,
+            url: item.url,
+            muted: false,
+            zoom,
+            alerts_enabled: true,
+            has_alert: false,
+            last_alert_text: None,
+            live_metric: None,
+            monitor: item.monitor,
+        });
+        guard.active_tab_id = Some(tab_id);
+    }
+
+    apply_layout(&app, &state);
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn toggle_compact_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    active: Option<bool>,
+) -> Result<(), String> {
+    let updated_cfg = {
+        let mut guard = state.0.lock().unwrap();
+        let next = active.unwrap_or(!guard.compact_mode);
+        guard.compact_mode = next;
+        guard.config.window.compact_mode = next;
+        guard.config.clone()
+    };
+
+    save_config(&updated_cfg);
+    apply_layout(&app, &state);
     emit_ui_state(&app, &state);
     Ok(())
 }
@@ -1169,6 +1394,7 @@ pub fn run() {
             }
             let config = load_config();
             let alerts_enabled = config.alerts.enabled;
+            let compact_mode = config.window.compact_mode;
             let initial_state = AppState(Mutex::new(InnerState {
                 config,
                 tabs: Vec::new(),
@@ -1179,6 +1405,8 @@ pub fn run() {
                 panel_open: false,
                 drawer_width: 0.0,
                 on_second_desktop: false,
+                compact_mode,
+                closed_tabs: Vec::new(),
                 dump_buffer: String::new(),
                 alert_history: Vec::new(),
                 http_client: reqwest::Client::new(),
@@ -1214,6 +1442,13 @@ pub fn run() {
             create_tab,
             select_tab,
             close_tab,
+            rename_tab,
+            reorder_tabs,
+            set_split_tab,
+            reload_tab,
+            toggle_mute_tab,
+            reopen_closed_tab,
+            toggle_compact_mode,
             navigate_active,
             reload_active,
             devtools_active,
