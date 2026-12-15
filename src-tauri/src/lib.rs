@@ -184,6 +184,371 @@ fn emit_toast(app: &AppHandle, message: &str, kind: &str) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ShortcutAction {
+    SelectTabIndex(usize),
+    CycleTab(i32),
+    ReloadActive,
+    ToggleMuteActive,
+    ToggleSplit,
+    AdjustZoom(f64),
+    ResetZoom,
+    OpenNewTab,
+    ReopenClosedTab,
+    ToggleConfig,
+}
+
+fn map_accelerator_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<ShortcutAction> {
+    if !ctrl || alt {
+        return None;
+    }
+
+    match vk {
+        0x31..=0x39 if !shift => Some(ShortcutAction::SelectTabIndex((vk - 0x31) as usize)),
+        0x61..=0x69 if !shift => Some(ShortcutAction::SelectTabIndex((vk - 0x61) as usize)),
+        0x09 => Some(ShortcutAction::CycleTab(if shift { -1 } else { 1 })),
+        0x52 if !shift => Some(ShortcutAction::ReloadActive),
+        0x4D if !shift => Some(ShortcutAction::ToggleMuteActive),
+        0xDC | 0xE2 if !shift => Some(ShortcutAction::ToggleSplit),
+        0xBB | 0x6B => Some(ShortcutAction::AdjustZoom(0.1)),
+        0xBD | 0x6D => Some(ShortcutAction::AdjustZoom(-0.1)),
+        0x30 | 0x60 if !shift => Some(ShortcutAction::ResetZoom),
+        0x54 if shift => Some(ShortcutAction::ReopenClosedTab),
+        0x54 => Some(ShortcutAction::OpenNewTab),
+        0xBC if !shift => Some(ShortcutAction::ToggleConfig),
+        _ => None,
+    }
+}
+
+fn allows_repeat(action: ShortcutAction) -> bool {
+    matches!(
+        action,
+        ShortcutAction::CycleTab(_) | ShortcutAction::AdjustZoom(_)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn attach_shortcut_handler(app: AppHandle, webview: &tauri::Webview) {
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_PHYSICAL_KEY_STATUS,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+
+    let _ = webview.with_webview(move |platform_wv| {
+        let controller = platform_wv.controller();
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            unsafe {
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                if args.KeyEventKind(&mut kind).is_err()
+                    || kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                {
+                    return Ok(());
+                }
+
+                let mut vk: u32 = 0;
+                if args.VirtualKey(&mut vk).is_err() {
+                    return Ok(());
+                }
+
+                let is_down = |key: i32| (GetKeyState(key) as u16 & 0x8000) != 0;
+                let ctrl = is_down(VK_CONTROL.0 as i32);
+                let shift = is_down(VK_SHIFT.0 as i32);
+                let alt = is_down(VK_MENU.0 as i32);
+
+                if let Some(action) = map_accelerator_shortcut(vk, ctrl, shift, alt) {
+                    let _ = args.SetHandled(true);
+                    let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                    let was_down =
+                        args.PhysicalKeyStatus(&mut status).is_ok() && status.WasKeyDown.as_bool();
+                    if !was_down || allows_repeat(action) {
+                        let app_handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            dispatch_shortcut_action(app_handle, action);
+                        });
+                    }
+                }
+            }
+            Ok(())
+        }));
+
+        let mut token: i64 = 0;
+        unsafe {
+            let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn attach_shortcut_handler(_app: AppHandle, _webview: &tauri::Webview) {}
+
+fn select_tab_internal(app: &AppHandle, state: &State<AppState>, tab_id: String, focus_tab: bool) {
+    let close_config = {
+        let mut guard = state.0.lock().unwrap();
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.has_alert = false;
+            tab.last_alert_text = None;
+        } else {
+            return;
+        }
+        if guard.split_tab_id.as_deref() == Some(&tab_id) {
+            guard.split_tab_id = guard.active_tab_id.clone();
+        }
+        guard.active_tab_id = Some(tab_id.clone());
+        if guard.panel_open && guard.drawer_width <= 0.0 {
+            guard.panel_open = false;
+            true
+        } else {
+            false
+        }
+    };
+
+    if close_config {
+        if let Some(main_wv) = app.get_webview("main") {
+            let _ = main_wv.emit("shortcut-action", "close-panels");
+        }
+    }
+
+    apply_layout(app, state);
+    emit_ui_state(app, state);
+    sync_taskbar_and_tray_alert(app, has_pending_alerts(state), false);
+
+    if focus_tab {
+        if let Some(wv) = app.get_webview(&tab_id) {
+            let _ = wv.set_focus();
+        }
+    }
+}
+
+fn set_tab_zoom_internal(app: &AppHandle, state: &State<AppState>, tab_id: &str, zoom: f64) -> f64 {
+    let clamped = (zoom.clamp(0.5, 1.5) * 20.0).round() / 20.0;
+    let updated_cfg = {
+        let mut guard = state.0.lock().unwrap();
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.zoom = clamped;
+        }
+        if let Some(cfg_tab) = guard
+            .config
+            .tabs
+            .iter_mut()
+            .find(|t| sanitize_id(&t.id) == tab_id)
+        {
+            cfg_tab.zoom = clamped;
+        }
+        guard.config.clone()
+    };
+
+    if let Some(wv) = app.get_webview(tab_id) {
+        let _ = wv.set_zoom(clamped);
+    }
+
+    save_config(&updated_cfg);
+    emit_ui_state(app, state);
+    clamped
+}
+
+fn toggle_mute_active_internal(app: &AppHandle, state: &State<AppState>) -> Option<bool> {
+    let target = {
+        let mut guard = state.0.lock().unwrap();
+        let act_id = guard.active_tab_id.clone();
+        if let Some(ref id) = act_id {
+            if let Some(tab) = guard.tabs.iter_mut().find(|t| &t.id == id) {
+                tab.muted = !tab.muted;
+                Some((id.clone(), tab.muted))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+
+    if let Some((id, muted)) = target {
+        apply_tab_mute_js(app, &id, muted);
+        emit_ui_state(app, state);
+        return Some(muted);
+    }
+    None
+}
+
+fn toggle_split_internal(app: &AppHandle, state: &State<AppState>) {
+    {
+        let mut guard = state.0.lock().unwrap();
+        if guard.split_tab_id.is_some() {
+            guard.split_tab_id = None;
+        } else {
+            let active = guard.active_tab_id.clone();
+            let second = guard
+                .tabs
+                .iter()
+                .find(|t| Some(&t.id) != active.as_ref())
+                .map(|t| t.id.clone());
+            guard.split_tab_id = second;
+        }
+    }
+
+    apply_layout(app, state);
+    emit_ui_state(app, state);
+}
+
+fn reopen_closed_tab_internal(app: &AppHandle, state: &State<AppState>) -> Result<(), String> {
+    let (item, cooldown, tab_id) = {
+        let mut guard = state.0.lock().unwrap();
+        let Some(item) = guard.closed_tabs.pop() else {
+            return Err("Nenhuma aba fechada recentemente".to_string());
+        };
+        let id = if guard.tabs.iter().any(|t| t.id == item.id) {
+            format!("tab-{}", now_millis())
+        } else {
+            item.id.clone()
+        };
+        (item, guard.config.alerts.cooldown_minutes, id)
+    };
+
+    let zoom = item.zoom.clamp(0.5, 1.5);
+    spawn_tab_webview(
+        app,
+        &tab_id,
+        &item.name,
+        &item.url,
+        zoom,
+        &item.monitor,
+        cooldown,
+    )?;
+
+    {
+        let mut guard = state.0.lock().unwrap();
+        guard.tabs.push(TabRecord {
+            id: tab_id.clone(),
+            name: item.name,
+            url: item.url,
+            muted: false,
+            zoom,
+            alerts_enabled: true,
+            has_alert: false,
+            last_alert_text: None,
+            live_metric: None,
+            monitor: item.monitor,
+        });
+        guard.active_tab_id = Some(tab_id);
+    }
+
+    apply_layout(app, state);
+    emit_ui_state(app, state);
+    Ok(())
+}
+
+fn dispatch_shortcut_action(app: AppHandle, action: ShortcutAction) {
+    let state = app.state::<AppState>();
+    match action {
+        ShortcutAction::SelectTabIndex(idx) => {
+            let target_id = {
+                let guard = state.0.lock().unwrap();
+                guard.tabs.get(idx).map(|t| t.id.clone())
+            };
+            if let Some(id) = target_id {
+                select_tab_internal(&app, &state, id, true);
+            }
+        }
+        ShortcutAction::CycleTab(step) => {
+            let target_id = {
+                let guard = state.0.lock().unwrap();
+                let len = guard.tabs.len();
+                if len > 1 {
+                    let cur = guard
+                        .active_tab_id
+                        .as_ref()
+                        .and_then(|aid| guard.tabs.iter().position(|t| &t.id == aid))
+                        .unwrap_or(0) as i32;
+                    let next = (cur + step).rem_euclid(len as i32) as usize;
+                    guard.tabs.get(next).map(|t| t.id.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(id) = target_id {
+                select_tab_internal(&app, &state, id, true);
+            }
+        }
+        ShortcutAction::ReloadActive => {
+            let active_id = state.0.lock().unwrap().active_tab_id.clone();
+            if let Some(id) = active_id {
+                if let Some(wv) = app.get_webview(&id) {
+                    let _ = wv.reload();
+                }
+                emit_toast(&app, "Recarregando aba", "info");
+            }
+        }
+        ShortcutAction::ToggleMuteActive => {
+            if let Some(muted) = toggle_mute_active_internal(&app, &state) {
+                emit_toast(
+                    &app,
+                    if muted {
+                        "Aba mutada"
+                    } else {
+                        "Áudio da aba ativado"
+                    },
+                    "info",
+                );
+            }
+        }
+        ShortcutAction::ToggleSplit => {
+            toggle_split_internal(&app, &state);
+        }
+        ShortcutAction::AdjustZoom(delta) => {
+            let active = {
+                let guard = state.0.lock().unwrap();
+                guard.active_tab_id.as_ref().and_then(|aid| {
+                    guard
+                        .tabs
+                        .iter()
+                        .find(|t| &t.id == aid)
+                        .map(|t| (t.id.clone(), t.zoom))
+                })
+            };
+            if let Some((id, cur_zoom)) = active {
+                let applied = set_tab_zoom_internal(&app, &state, &id, cur_zoom + delta);
+                emit_toast(
+                    &app,
+                    &format!("Zoom: {}%", (applied * 100.0).round() as i32),
+                    "info",
+                );
+            }
+        }
+        ShortcutAction::ResetZoom => {
+            let active_id = state.0.lock().unwrap().active_tab_id.clone();
+            if let Some(id) = active_id {
+                let applied = set_tab_zoom_internal(&app, &state, &id, 1.0);
+                emit_toast(
+                    &app,
+                    &format!("Zoom: {}%", (applied * 100.0).round() as i32),
+                    "info",
+                );
+            }
+        }
+        ShortcutAction::OpenNewTab => {
+            if let Some(main_wv) = app.get_webview("main") {
+                let _ = main_wv.set_focus();
+                let _ = main_wv.emit("shortcut-action", "new-tab");
+            }
+        }
+        ShortcutAction::ReopenClosedTab => match reopen_closed_tab_internal(&app, &state) {
+            Ok(()) => emit_toast(&app, "Aba reaberta", "success"),
+            Err(err) => emit_toast(&app, &err, "error"),
+        },
+        ShortcutAction::ToggleConfig => {
+            if let Some(main_wv) = app.get_webview("main") {
+                let _ = main_wv.set_focus();
+                let _ = main_wv.emit("shortcut-action", "toggle-config");
+            }
+        }
+    }
+}
+
 pub(crate) struct AppState(pub Mutex<InnerState>);
 
 fn has_pending_alerts(state: &State<AppState>) -> bool {
@@ -439,6 +804,7 @@ fn spawn_tab_webview(
 
     let _ = webview.set_zoom(zoom.clamp(0.5, 1.5));
     let _ = webview.show();
+    attach_shortcut_handler(app.clone(), &webview);
 
     Ok(())
 }
@@ -723,29 +1089,7 @@ async fn set_tab_zoom(
     tab_id: String,
     zoom: f64,
 ) -> Result<(), String> {
-    let clamped = (zoom.clamp(0.5, 1.5) * 20.0).round() / 20.0;
-    let updated_cfg = {
-        let mut guard = state.0.lock().unwrap();
-        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
-            tab.zoom = clamped;
-        }
-        if let Some(cfg_tab) = guard
-            .config
-            .tabs
-            .iter_mut()
-            .find(|t| sanitize_id(&t.id) == tab_id)
-        {
-            cfg_tab.zoom = clamped;
-        }
-        guard.config.clone()
-    };
-
-    if let Some(wv) = app.get_webview(&tab_id) {
-        let _ = wv.set_zoom(clamped);
-    }
-
-    save_config(&updated_cfg);
-    emit_ui_state(&app, &state);
+    set_tab_zoom_internal(&app, &state, &tab_id, zoom);
     Ok(())
 }
 
@@ -909,23 +1253,7 @@ async fn select_tab(
     state: State<'_, AppState>,
     tab_id: String,
 ) -> Result<(), String> {
-    {
-        let mut guard = state.0.lock().unwrap();
-        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
-            tab.has_alert = false;
-            tab.last_alert_text = None;
-        } else {
-            return Ok(());
-        }
-        if guard.split_tab_id.as_deref() == Some(&tab_id) {
-            guard.split_tab_id = guard.active_tab_id.clone();
-        }
-        guard.active_tab_id = Some(tab_id);
-    }
-
-    apply_layout(&app, &state);
-    emit_ui_state(&app, &state);
-    sync_taskbar_and_tray_alert(&app, has_pending_alerts(&state), false);
+    select_tab_internal(&app, &state, tab_id, false);
     Ok(())
 }
 
@@ -1067,26 +1395,7 @@ async fn save_screen_dump(
 
 #[tauri::command]
 async fn toggle_mute_active(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let target = {
-        let mut guard = state.0.lock().unwrap();
-        let act_id = guard.active_tab_id.clone();
-        if let Some(ref id) = act_id {
-            if let Some(tab) = guard.tabs.iter_mut().find(|t| &t.id == id) {
-                tab.muted = !tab.muted;
-                Some((id.clone(), tab.muted))
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    };
-
-    if let Some((id, muted)) = target {
-        apply_tab_mute_js(&app, &id, muted);
-    }
-
-    emit_ui_state(&app, &state);
+    toggle_mute_active_internal(&app, &state);
     Ok(())
 }
 
@@ -1202,50 +1511,7 @@ async fn toggle_mute_tab(
 
 #[tauri::command]
 async fn reopen_closed_tab(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let (item, cooldown, tab_id) = {
-        let mut guard = state.0.lock().unwrap();
-        let Some(item) = guard.closed_tabs.pop() else {
-            return Err("Nenhuma aba fechada recentemente".to_string());
-        };
-        let id = if guard.tabs.iter().any(|t| t.id == item.id) {
-            format!("tab-{}", now_millis())
-        } else {
-            item.id.clone()
-        };
-        (item, guard.config.alerts.cooldown_minutes, id)
-    };
-
-    let zoom = item.zoom.clamp(0.5, 1.5);
-    spawn_tab_webview(
-        &app,
-        &tab_id,
-        &item.name,
-        &item.url,
-        zoom,
-        &item.monitor,
-        cooldown,
-    )?;
-
-    {
-        let mut guard = state.0.lock().unwrap();
-        guard.tabs.push(TabRecord {
-            id: tab_id.clone(),
-            name: item.name,
-            url: item.url,
-            muted: false,
-            zoom,
-            alerts_enabled: true,
-            has_alert: false,
-            last_alert_text: None,
-            live_metric: None,
-            monitor: item.monitor,
-        });
-        guard.active_tab_id = Some(tab_id);
-    }
-
-    apply_layout(&app, &state);
-    emit_ui_state(&app, &state);
-    Ok(())
+    reopen_closed_tab_internal(&app, &state)
 }
 
 #[tauri::command]
@@ -1280,23 +1546,7 @@ async fn toggle_mute_all(
 
 #[tauri::command]
 async fn toggle_split(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    {
-        let mut guard = state.0.lock().unwrap();
-        if guard.split_tab_id.is_some() {
-            guard.split_tab_id = None;
-        } else {
-            let active = guard.active_tab_id.clone();
-            let second = guard
-                .tabs
-                .iter()
-                .find(|t| Some(&t.id) != active.as_ref())
-                .map(|t| t.id.clone());
-            guard.split_tab_id = second;
-        }
-    }
-
-    apply_layout(&app, &state);
-    emit_ui_state(&app, &state);
+    toggle_split_internal(&app, &state);
     Ok(())
 }
 
@@ -1412,6 +1662,9 @@ pub fn run() {
                 http_client: reqwest::Client::new(),
             }));
             app.manage(initial_state);
+            if let Some(main_wv) = app.get_webview("main") {
+                attach_shortcut_handler(app.handle().clone(), &main_wv);
+            }
             set_keep_awake(true);
             setup_tray(app)?;
             Ok(())
@@ -1472,4 +1725,81 @@ pub fn run() {
             set_keep_awake(false);
         }
     });
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn maps_tab_selection_and_cycle_shortcuts() {
+        assert_eq!(
+            map_accelerator_shortcut(0x31, true, false, false),
+            Some(ShortcutAction::SelectTabIndex(0))
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x69, true, false, false),
+            Some(ShortcutAction::SelectTabIndex(8))
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x09, true, false, false),
+            Some(ShortcutAction::CycleTab(1))
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x09, true, true, false),
+            Some(ShortcutAction::CycleTab(-1))
+        );
+    }
+
+    #[test]
+    fn maps_action_and_zoom_shortcuts_for_us_and_abnt2() {
+        assert_eq!(
+            map_accelerator_shortcut(0x52, true, false, false),
+            Some(ShortcutAction::ReloadActive)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x4D, true, false, false),
+            Some(ShortcutAction::ToggleMuteActive)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0xDC, true, false, false),
+            Some(ShortcutAction::ToggleSplit)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0xE2, true, false, false),
+            Some(ShortcutAction::ToggleSplit)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0xBB, true, false, false),
+            Some(ShortcutAction::AdjustZoom(0.1))
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x6D, true, false, false),
+            Some(ShortcutAction::AdjustZoom(-0.1))
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x30, true, false, false),
+            Some(ShortcutAction::ResetZoom)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x54, true, false, false),
+            Some(ShortcutAction::OpenNewTab)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x54, true, true, false),
+            Some(ShortcutAction::ReopenClosedTab)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0xBC, true, false, false),
+            Some(ShortcutAction::ToggleConfig)
+        );
+    }
+
+    #[test]
+    fn ignores_altgr_and_standard_editing_shortcuts() {
+        assert_eq!(map_accelerator_shortcut(0x31, true, false, true), None);
+        assert_eq!(map_accelerator_shortcut(0x43, true, false, false), None);
+        assert_eq!(map_accelerator_shortcut(0x56, true, false, false), None);
+        assert_eq!(map_accelerator_shortcut(0x52, false, false, false), None);
+    }
 }

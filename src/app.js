@@ -79,6 +79,16 @@ listen('toast', ({ payload }) => {
   }
 });
 
+listen('shortcut-action', ({ payload }) => {
+  if (payload === 'new-tab') {
+    abrirFormNovaAba();
+  } else if (payload === 'toggle-config') {
+    alternarPainel('config');
+  } else if (payload === 'close-panels') {
+    fecharPaineis();
+  }
+});
+
 listen('screen-dumped', ({ payload }) => {
   const btn = document.getElementById('btnDump');
   if (!btn) return;
@@ -675,62 +685,6 @@ window.addEventListener('keydown', (e) => {
     } else if (openPanel) {
       fecharPaineis();
     }
-    return;
-  }
-
-  const tag = (document.activeElement && document.activeElement.tagName) || '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-  if (!e.ctrlKey || e.altKey) return;
-
-  const tabs = (currentState && currentState.tabs) || [];
-
-  if (e.key >= '1' && e.key <= '9') {
-    const idx = parseInt(e.key, 10) - 1;
-    if (tabs[idx]) {
-      e.preventDefault();
-      invokeSafe('select_tab', { tabId: tabs[idx].id });
-    }
-    return;
-  }
-
-  if (e.key === 'Tab' && tabs.length > 1) {
-    e.preventDefault();
-    const curIdx = tabs.findIndex((t) => t.id === activeTabId);
-    const step = e.shiftKey ? -1 : 1;
-    const nextIdx = (curIdx + step + tabs.length) % tabs.length;
-    invokeSafe('select_tab', { tabId: tabs[nextIdx].id });
-    return;
-  }
-
-  const lower = e.key.toLowerCase();
-  if (e.shiftKey && lower === 't') {
-    e.preventDefault();
-    reabrirAbaFechada();
-  } else if (lower === 't') {
-    e.preventDefault();
-    abrirFormNovaAba();
-  } else if (lower === 'r') {
-    e.preventDefault();
-    invokeSafe('reload_active');
-  } else if (lower === 'm') {
-    e.preventDefault();
-    invokeSafe('toggle_mute_active');
-  } else if (e.key === '\\') {
-    e.preventDefault();
-    invokeSafe('toggle_split');
-  } else if (e.key === '=' || e.key === '+') {
-    e.preventDefault();
-    ajustarZoom(0.1);
-  } else if (e.key === '-') {
-    e.preventDefault();
-    ajustarZoom(-0.1);
-  } else if (e.key === '0') {
-    e.preventDefault();
-    definirZoom(1.0);
-  } else if (e.key === ',') {
-    e.preventDefault();
-    alternarPainel('config');
   }
 });
 
