@@ -7,6 +7,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
 ### Adicionado
 - Esquema de versionamento sincronizado (`scripts/bump-version.mjs`) entre `package.json`, `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml`.
 - Workflows do GitHub Actions para CI (`ci.yml`) e Release automático via tags `v*` (`release.yml`).
