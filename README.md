@@ -67,6 +67,18 @@ idledeck-tauri/
    ```
    Os arquivos gerados ficam em `src-tauri/target/release/`.
 
+## Versionamento e Releases
+
+Este projeto usa **Versionamento Semântico (`MAJOR.MINOR.PATCH`)** sincronizado entre `package.json`, `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml`, além do registro de mudanças em [CHANGELOG.md](CHANGELOG.md).
+
+Para atualizar a versão:
+```bash
+npm run bump -- patch --tag   # ou minor / major / X.Y.Z
+git push origin main --follow-tags
+```
+
+Ao enviar uma tag `v*` (ex.: `v1.0.1`), o workflow [.github/workflows/release.yml](.github/workflows/release.yml) compila o instalador do Windows via GitHub Actions e publica automaticamente uma nova **GitHub Release**.
+
 ## Licença
 
 Distribuído sob a licença MIT. Veja [LICENSE](LICENSE) para mais detalhes.

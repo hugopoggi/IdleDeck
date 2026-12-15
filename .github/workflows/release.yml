@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches tauri.conf.json version
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+          $conf = Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json
+          if ($conf.version -ne $tagVersion) {
+            Write-Error "Tag ($tagVersion) difere de tauri.conf.json ($($conf.version))"
+            exit 1
+          }
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and create GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: 'IdleDeck v__VERSION__'
+          releaseBody: 'Consulte o [CHANGELOG.md](https://github.com/hugopoggi/IdleDeck/blob/main/CHANGELOG.md) para ver as novidades desta versão.'
+          releaseDraft: false
+          prerelease: false
