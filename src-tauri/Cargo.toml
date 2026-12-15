@@ -1,6 +1,6 @@
 [package]
 name = "idledeck"
-version = "1.2.0"
+version = "1.2.1"
 description = "IdleDeck - Multi-tab anti-sleep game client"
 edition = "2021"
 

@@ -7,6 +7,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-15
+
 ### Corrigido
 - Atalhos de teclado agora são capturados nativamente via `AcceleratorKeyPressed` do WebView2 tanto na barra superior quanto dentro de todas as abas de jogo (incluindo iframes e layouts US/ABNT2), evitando que o foco ou aceleradores padrão do navegador bloqueiem os comandos.
 
