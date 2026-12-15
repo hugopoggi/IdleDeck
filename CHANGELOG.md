@@ -7,6 +7,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-15
+
 ### Adicionado
 - Atalhos de teclado completos (`Ctrl+1..9`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Ctrl+R`, `Ctrl+M`, `Ctrl+\`, `Ctrl++`/`-`/`0`, `Ctrl+T`, `Ctrl+Shift+T`, `Ctrl+,`).
 - Barra de ações rápidas por aba (botão direito), renomeação inline (duplo clique) e reordenação por arrastar e soltar (drag & drop).
