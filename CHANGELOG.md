@@ -7,6 +7,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Adicionado
 - Preenchimento automático e salvamento nativo de senhas do WebView2 (`ICoreWebView2Settings4` com criptografia DPAPI por sessão isolada).
 - Interceptação de links externos/popups (`on_new_window`) com barra superior contendo a URL capturada, botão **Copiar URL** e botão **Abrir no navegador** (restrito a `http://`/`https://`).
