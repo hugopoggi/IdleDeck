@@ -210,6 +210,18 @@
     </button>
   </div>
 
+  <div id="externalUrlBar" class="external-url-bar">
+    <span id="externalUrlLabel" class="external-url-label">Link externo:</span>
+    <input id="externalUrlInput" type="text" readonly onclick="this.select()" />
+    <div class="grupo">
+      <button class="btn-primary" onclick="copiarUrlExterna()">Copiar URL</button>
+      <button class="btn-outline" onclick="abrirUrlExterna()">Abrir no navegador</button>
+    </div>
+    <button class="icon-only" title="Fechar (Esc)" onclick="fecharUrlExterna()">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+
   <div id="toast" class="toast" aria-live="polite"></div>
 
   <div id="blackout" onclick="desativarBlackout()">

@@ -5,7 +5,7 @@ mod platform {
     use std::ffi::c_void;
     use std::thread;
     use std::time::Duration;
-    use windows::core::{w, GUID};
+    use windows::core::{w, GUID, HSTRING};
     use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, WPARAM};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
@@ -18,9 +18,9 @@ mod platform {
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
         VIRTUAL_KEY, VK_CONTROL, VK_D, VK_LWIN,
     };
-    use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
+    use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
     use windows::Win32::UI::WindowsAndMessaging::{
-        SendNotifyMessageW, HWND_BROADCAST, WM_SYSCOMMAND,
+        SendNotifyMessageW, HWND_BROADCAST, SW_SHOWNORMAL, WM_SYSCOMMAND,
     };
 
     fn read_desktop_guids() -> Vec<GUID> {
@@ -152,6 +152,27 @@ mod platform {
                 let _ = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
             } else {
                 let _ = SetThreadExecutionState(ES_CONTINUOUS);
+            }
+        }
+    }
+
+    pub fn open_url_in_browser(url: &str) -> Result<(), String> {
+        unsafe {
+            let res = ShellExecuteW(
+                HWND::default(),
+                w!("open"),
+                &HSTRING::from(url),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            );
+            if (res.0 as isize) > 32 {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Falha ao abrir navegador (código {})",
+                    res.0 as isize
+                ))
             }
         }
     }
@@ -309,12 +330,36 @@ mod platform {
         Ok(())
     }
     pub fn set_keep_awake(_active: bool) {}
+    pub fn open_url_in_browser(url: &str) -> Result<(), String> {
+        unsafe {
+            let res = ShellExecuteW(
+                HWND::default(),
+                w!("open"),
+                &HSTRING::from(url),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            );
+            if (res.0 as isize) > 32 {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Falha ao abrir navegador (código {})",
+                    res.0 as isize
+                ))
+            }
+        }
+    }
+
     pub fn turn_off_monitor() {}
     pub fn get_total_memory_mb() -> u64 {
         0
     }
     pub fn get_system_memory() -> (u64, u64, u32) {
         (0, 0, 0)
+    }
+    pub fn open_url_in_browser(_url: &str) -> Result<(), String> {
+        Err("Não suportado neste sistema".to_string())
     }
 }
 
@@ -348,4 +393,8 @@ pub fn get_total_memory_mb() -> u64 {
 
 pub fn get_system_memory() -> (u64, u64, u32) {
     platform::get_system_memory()
+}
+
+pub fn open_url_in_browser(url: &str) -> Result<(), String> {
+    platform::open_url_in_browser(url)
 }

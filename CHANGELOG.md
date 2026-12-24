@@ -7,6 +7,14 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Adicionado
+- Preenchimento automático e salvamento nativo de senhas do WebView2 (`ICoreWebView2Settings4` com criptografia DPAPI por sessão isolada).
+- Interceptação de links externos/popups (`on_new_window`) com barra superior contendo a URL capturada, botão **Copiar URL** e botão **Abrir no navegador** (restrito a `http://`/`https://`).
+- Persistência automática de abas no `config.json` ao criar, fechar ou reabrir abas.
+
+### Corrigido
+- Trocado `GetKeyState` por `GetAsyncKeyState` no hook de atalhos nativos para detectar `Ctrl`/`Shift`/`Alt` corretamente quando o foco está dentro dos processos WebView2 das abas.
+
 ## [1.2.1] - 2026-12-15
 
 ### Corrigido

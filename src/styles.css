@@ -471,6 +471,36 @@ body.compact #btnCompact svg { transform: rotate(180deg); }
   max-width: 220px;
 }
 
+/* External Link Bar (stays inside 36px topbar band above native WebViews) */
+.external-url-bar {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--accent);
+  padding: 0 10px;
+  align-items: center;
+  gap: 8px;
+  z-index: 910;
+}
+.external-url-bar.visivel { display: flex; }
+.external-url-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #93c5fd;
+  white-space: nowrap;
+}
+#externalUrlInput {
+  flex: 1;
+  min-width: 120px;
+  height: 24px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
 /* Topbar Toast (stays inside topbar band above native WebViews) */
 .toast {
   position: fixed;

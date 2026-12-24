@@ -1393,7 +1393,7 @@ checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
 name = "idledeck"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -1402,6 +1402,7 @@ dependencies = [
  "tauri-build",
  "webview2-com",
  "windows 0.58.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

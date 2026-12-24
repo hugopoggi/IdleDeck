@@ -12,14 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{fs, sync::Mutex, thread, time::Duration};
 use tauri::{
-    webview::{Color, WebviewBuilder},
+    webview::{Color, NewWindowResponse, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Rect, RunEvent, Size,
     State, Url, WebviewUrl, WindowEvent,
 };
 use tray::{setup_tray, sync_taskbar_and_tray_alert};
 use win_desktop::{
-    get_system_memory, get_total_memory_mb, move_main_window_to_desktop, set_keep_awake,
-    turn_off_monitor,
+    get_system_memory, get_total_memory_mb, move_main_window_to_desktop, open_url_in_browser,
+    set_keep_awake, turn_off_monitor,
 };
 
 const TOPBAR_HEIGHT: f64 = 72.0;
@@ -234,7 +234,9 @@ fn attach_shortcut_handler(app: AppHandle, webview: &tauri::Webview) {
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_PHYSICAL_KEY_STATUS,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+    };
 
     let _ = webview.with_webview(move |platform_wv| {
         let controller = platform_wv.controller();
@@ -255,7 +257,7 @@ fn attach_shortcut_handler(app: AppHandle, webview: &tauri::Webview) {
                     return Ok(());
                 }
 
-                let is_down = |key: i32| (GetKeyState(key) as u16 & 0x8000) != 0;
+                let is_down = |key: i32| (GetAsyncKeyState(key) as u16 & 0x8000) != 0;
                 let ctrl = is_down(VK_CONTROL.0 as i32);
                 let shift = is_down(VK_SHIFT.0 as i32);
                 let alt = is_down(VK_MENU.0 as i32);
@@ -285,6 +287,39 @@ fn attach_shortcut_handler(app: AppHandle, webview: &tauri::Webview) {
 
 #[cfg(not(target_os = "windows"))]
 fn attach_shortcut_handler(_app: AppHandle, _webview: &tauri::Webview) {}
+
+#[cfg(target_os = "windows")]
+fn enable_webview_autofill(webview: &tauri::Webview) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+    use windows_core::Interface;
+
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(settings) = core.Settings() {
+                if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
+                    let _ = settings4.SetIsPasswordAutosaveEnabled(true);
+                    let _ = settings4.SetIsGeneralAutofillEnabled(true);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enable_webview_autofill(_webview: &tauri::Webview) {}
+
+fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL vazia".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| "URL inválida".to_string())?;
+    if matches!(parsed.scheme(), "http" | "https") {
+        Ok(parsed.to_string())
+    } else {
+        Err("Apenas links http:// ou https:// são permitidos".to_string())
+    }
+}
 
 fn select_tab_internal(app: &AppHandle, state: &State<AppState>, tab_id: String, focus_tab: bool) {
     let close_config = {
@@ -420,7 +455,7 @@ fn reopen_closed_tab_internal(app: &AppHandle, state: &State<AppState>) -> Resul
         cooldown,
     )?;
 
-    {
+    let updated_cfg = {
         let mut guard = state.0.lock().unwrap();
         guard.tabs.push(TabRecord {
             id: tab_id.clone(),
@@ -435,8 +470,11 @@ fn reopen_closed_tab_internal(app: &AppHandle, state: &State<AppState>) -> Resul
             monitor: item.monitor,
         });
         guard.active_tab_id = Some(tab_id);
-    }
+        sync_config_tabs(&mut guard);
+        guard.config.clone()
+    };
 
+    save_config(&updated_cfg);
     apply_layout(app, state);
     emit_ui_state(app, state);
     Ok(())
@@ -783,11 +821,28 @@ fn spawn_tab_webview(
 
     let init_script = build_monitor_script(tab_id, tab_name, monitor, cooldown_min);
 
+    let app_for_win = app.clone();
+    let tab_name_for_win = tab_name.to_string();
+
     let builder = WebviewBuilder::new(tab_id, WebviewUrl::External(parsed_url))
         .data_directory(session_dir)
         .additional_browser_args(BROWSER_ARGS)
         .background_color(Color(12, 13, 16, 255))
         .initialization_script(&init_script)
+        .on_new_window(move |url, _features| {
+            if matches!(url.scheme(), "http" | "https") {
+                if let Some(main_wv) = app_for_win.get_webview("main") {
+                    let _ = main_wv.emit(
+                        "external-url",
+                        json!({
+                            "url": url.as_str(),
+                            "tabName": tab_name_for_win,
+                        }),
+                    );
+                }
+            }
+            NewWindowResponse::Deny
+        })
         .on_document_title_changed(|webview, title| {
             if title.starts_with("__IDLEDECK_") {
                 handle_title_ipc(webview.app_handle(), &title);
@@ -805,6 +860,7 @@ fn spawn_tab_webview(
     let _ = webview.set_zoom(zoom.clamp(0.5, 1.5));
     let _ = webview.show();
     attach_shortcut_handler(app.clone(), &webview);
+    enable_webview_autofill(&webview);
 
     Ok(())
 }
@@ -1225,7 +1281,7 @@ async fn create_tab(
         &app, &tab_id, &tab_name, &final_url, 1.0, &monitor, cooldown,
     )?;
 
-    {
+    let updated_cfg = {
         let mut guard = state.0.lock().unwrap();
         guard.tabs.push(TabRecord {
             id: tab_id.clone(),
@@ -1240,11 +1296,20 @@ async fn create_tab(
             monitor,
         });
         guard.active_tab_id = Some(tab_id);
-    }
+        sync_config_tabs(&mut guard);
+        guard.config.clone()
+    };
 
+    save_config(&updated_cfg);
     apply_layout(&app, &state);
     emit_ui_state(&app, &state);
     Ok(())
+}
+
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    let valid = validate_external_url(&url)?;
+    open_url_in_browser(&valid)
 }
 
 #[tauri::command]
@@ -1267,7 +1332,7 @@ async fn close_tab(
         let _ = wv.close();
     }
 
-    {
+    let updated_cfg = {
         let mut guard = state.0.lock().unwrap();
         if let Some(tab) = guard.tabs.iter().find(|t| t.id == tab_id) {
             let snapshot = InitialTabConfig {
@@ -1289,8 +1354,11 @@ async fn close_tab(
         if guard.active_tab_id.as_deref() == Some(&tab_id) {
             guard.active_tab_id = guard.tabs.last().map(|t| t.id.clone());
         }
-    }
+        sync_config_tabs(&mut guard);
+        guard.config.clone()
+    };
 
+    save_config(&updated_cfg);
     apply_layout(&app, &state);
     emit_ui_state(&app, &state);
     sync_taskbar_and_tray_alert(&app, has_pending_alerts(&state), false);
@@ -1702,6 +1770,7 @@ pub fn run() {
             toggle_mute_tab,
             reopen_closed_tab,
             toggle_compact_mode,
+            open_external_url,
             navigate_active,
             reload_active,
             devtools_active,
@@ -1801,5 +1870,21 @@ mod shortcut_tests {
         assert_eq!(map_accelerator_shortcut(0x43, true, false, false), None);
         assert_eq!(map_accelerator_shortcut(0x56, true, false, false), None);
         assert_eq!(map_accelerator_shortcut(0x52, false, false, false), None);
+    }
+
+    #[test]
+    fn validates_external_url_schemes() {
+        assert_eq!(
+            validate_external_url("https://topidle.com/vote/123").ok(),
+            Some("https://topidle.com/vote/123".to_string())
+        );
+        assert_eq!(
+            validate_external_url("  http://example.com  ").ok(),
+            Some("http://example.com/".to_string())
+        );
+        assert!(validate_external_url("file:///C:/Windows/win.ini").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("ms-msdt:foo").is_err());
+        assert!(validate_external_url("").is_err());
     }
 }

@@ -21,6 +21,7 @@ let toastTimer = null;
 let lastSeenAlertTs = 0;
 let draggedTabId = null;
 let actionTabId = null;
+let pendingExternalUrl = '';
 
 function showToast(message, kind = 'info') {
   const el = document.getElementById('toast');
@@ -86,6 +87,12 @@ listen('shortcut-action', ({ payload }) => {
     alternarPainel('config');
   } else if (payload === 'close-panels') {
     fecharPaineis();
+  }
+});
+
+listen('external-url', ({ payload }) => {
+  if (payload && payload.url) {
+    abrirBarraUrlExterna(payload.url, payload.tabName);
   }
 });
 
@@ -339,6 +346,59 @@ function abrirAcaoAba(tab) {
 function fecharAcaoAba() {
   actionTabId = null;
   document.getElementById('tabActionBar').classList.remove('visivel');
+}
+
+function abrirBarraUrlExterna(url, tabName) {
+  pendingExternalUrl = url;
+  const labelEl = document.getElementById('externalUrlLabel');
+  if (labelEl) {
+    labelEl.textContent = tabName ? `Link (${tabName}):` : 'Link externo:';
+  }
+  const input = document.getElementById('externalUrlInput');
+  if (input) input.value = url;
+  const bar = document.getElementById('externalUrlBar');
+  if (bar) bar.classList.add('visivel');
+}
+
+function fecharUrlExterna() {
+  pendingExternalUrl = '';
+  const bar = document.getElementById('externalUrlBar');
+  if (bar) bar.classList.remove('visivel');
+}
+
+function copiarUrlExterna() {
+  if (!pendingExternalUrl) return;
+  const url = pendingExternalUrl;
+  const done = () => {
+    showToast('URL copiada! Cole no seu navegador', 'success');
+    fecharUrlExterna();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(done).catch(() => {
+      const input = document.getElementById('externalUrlInput');
+      if (input) {
+        input.focus();
+        input.select();
+        document.execCommand('copy');
+      }
+      done();
+    });
+  } else {
+    const input = document.getElementById('externalUrlInput');
+    if (input) {
+      input.focus();
+      input.select();
+      document.execCommand('copy');
+    }
+    done();
+  }
+}
+
+function abrirUrlExterna() {
+  if (!pendingExternalUrl) return;
+  const url = pendingExternalUrl;
+  invokeSafe('open_external_url', { url }, 'Abrindo no navegador padrão');
+  fecharUrlExterna();
 }
 
 function executarAcaoAba(acao) {
@@ -678,6 +738,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.getElementById('blackout').classList.contains('visivel')) {
       desativarBlackout();
+    } else if (document.getElementById('externalUrlBar').classList.contains('visivel')) {
+      fecharUrlExterna();
     } else if (document.getElementById('tabActionBar').classList.contains('visivel')) {
       fecharAcaoAba();
     } else if (document.getElementById('newTabBar').style.display === 'flex') {
