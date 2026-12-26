@@ -27,9 +27,18 @@
   "bundle": {
     "active": true,
     "targets": "nsis",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzOTg1MkIwM0Q2RjkzMUMKUldRY2syODlzRktZRTZ4SlFsa0tITnhFRWg0YkNUWngreUdEUHZzR0xabHhMclJ2VERyeXhycFkK",
+      "endpoints": [
+        "https://github.com/hugopoggi/IdleDeck/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

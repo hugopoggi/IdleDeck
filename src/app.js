@@ -22,6 +22,8 @@ let lastSeenAlertTs = 0;
 let draggedTabId = null;
 let actionTabId = null;
 let pendingExternalUrl = '';
+let availableUpdateVersion = null;
+let updatingNow = false;
 
 function showToast(message, kind = 'info') {
   const el = document.getElementById('toast');
@@ -93,6 +95,18 @@ listen('shortcut-action', ({ payload }) => {
 listen('external-url', ({ payload }) => {
   if (payload && payload.url) {
     abrirBarraUrlExterna(payload.url, payload.tabName);
+  }
+});
+
+listen('update-progress', ({ payload }) => {
+  const btn = document.getElementById('btnUpdate');
+  if (!btn || !payload) return;
+  if (payload.stage === 'installing') {
+    btn.textContent = 'Instalando...';
+  } else if (typeof payload.percent === 'number') {
+    btn.textContent = `Baixando ${payload.percent}%`;
+  } else {
+    btn.textContent = 'Baixando...';
   }
 });
 
@@ -752,7 +766,63 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('DOMContentLoaded', () => {
   invokeSafe('init_workspace');
+  setTimeout(() => verificarAtualizacoes(true), 4000);
 });
+
+function verificarAtualizacoes(silent = true) {
+  const btnCheck = document.getElementById('btnCheckUpdate');
+  if (!silent && btnCheck) {
+    btnCheck.disabled = true;
+    btnCheck.textContent = 'Verificando...';
+  }
+
+  invoke('check_for_update')
+    .then((res) => {
+      if (res && res.available && res.version) {
+        availableUpdateVersion = res.version;
+        const btnUpdate = document.getElementById('btnUpdate');
+        if (btnUpdate) {
+          btnUpdate.textContent = `Atualizar v${res.version}`;
+          btnUpdate.style.display = 'inline-flex';
+        }
+        if (!silent) {
+          showToast(`Nova versão disponível: v${res.version}`, 'success');
+        }
+      } else if (!silent) {
+        showToast('Você já está na versão mais recente', 'info');
+      }
+    })
+    .catch((err) => {
+      if (!silent) {
+        showToast(String(err || 'Erro ao verificar atualizações'), 'error');
+      }
+    })
+    .finally(() => {
+      if (!silent && btnCheck) {
+        btnCheck.disabled = false;
+        btnCheck.textContent = 'Verificar atualizações';
+      }
+    });
+}
+
+function instalarAtualizacao() {
+  if (updatingNow) return;
+  updatingNow = true;
+  const btnUpdate = document.getElementById('btnUpdate');
+  if (btnUpdate) {
+    btnUpdate.disabled = true;
+    btnUpdate.textContent = 'Baixando...';
+  }
+
+  invoke('install_update').catch((err) => {
+    updatingNow = false;
+    if (btnUpdate) {
+      btnUpdate.disabled = false;
+      btnUpdate.textContent = availableUpdateVersion ? `Atualizar v${availableUpdateVersion}` : 'Atualizar';
+    }
+    showToast(String(err || 'Erro ao instalar atualização'), 'error');
+  });
+}
 
 function formatMem(mb) {
   if (!mb || mb <= 0) return '--';

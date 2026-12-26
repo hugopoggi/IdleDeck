@@ -17,9 +17,12 @@
         <svg class="ico" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
       </button>
       <div id="presetsList" class="grupo" style="margin-left: 4px;"></div>
-      <button id="btnCompact" class="icon-only" style="margin-left: auto;" title="Modo Compacto (ocultar/mostrar barra de ferramentas)" onclick="alternarModoCompacto()">
-        <svg class="ico" viewBox="0 0 24 24"><path d="m7 15 5-5 5 5"/><path d="M5 6h14"/></svg>
-      </button>
+      <div class="grupo" style="margin-left: auto;">
+        <button id="btnUpdate" class="btn-update" style="display: none;" title="Clique para baixar e instalar a atualização" onclick="instalarAtualizacao()"></button>
+        <button id="btnCompact" class="icon-only" title="Modo Compacto (ocultar/mostrar barra de ferramentas)" onclick="alternarModoCompacto()">
+          <svg class="ico" viewBox="0 0 24 24"><path d="m7 15 5-5 5 5"/><path d="M5 6h14"/></svg>
+        </button>
+      </div>
     </div>
 
     <!-- Linha 2: Navegação + Ferramentas -->
@@ -120,6 +123,7 @@
         <div class="grupo">
           <h2>Configurações</h2>
           <span id="appVersionBadge" class="version-badge"></span>
+          <button id="btnCheckUpdate" class="btn-outline" onclick="verificarAtualizacoes(false)">Verificar atualizações</button>
         </div>
         <div class="grupo">
           <button class="btn-primary" onclick="salvarConfiguracoes()">Salvar e Aplicar</button>

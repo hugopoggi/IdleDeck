@@ -7,6 +7,10 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Adicionado
+- Auto-Updater nativo assinado (`tauri-plugin-updater` com Ed25519) conectado às Releases do GitHub (`latest.json`).
+- Checagem silenciosa de atualização na inicialização, botão compacto **Atualizar vX.Y.Z** na barra superior com progresso de download e botão **Verificar atualizações** em Configurações.
+
 ## [1.3.1] - 2026-12-26
 
 ### Corrigido

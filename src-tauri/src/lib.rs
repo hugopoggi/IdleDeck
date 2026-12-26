@@ -1704,9 +1704,99 @@ async fn trigger_alert(
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfoDto {
+    available: bool,
+    version: Option<String>,
+    body: Option<String>,
+}
+
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Result<UpdateInfoDto, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Erro ao inicializar updater: {}", e))?;
+    match updater
+        .check()
+        .await
+        .map_err(|e| format!("Erro ao verificar atualização: {}", e))?
+    {
+        Some(update) => Ok(UpdateInfoDto {
+            available: true,
+            version: Some(update.version),
+            body: update.body,
+        }),
+        None => Ok(UpdateInfoDto {
+            available: false,
+            version: None,
+            body: None,
+        }),
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Erro ao inicializar updater: {}", e))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("Erro ao verificar atualização: {}", e))?
+    else {
+        return Err("Nenhuma atualização disponível".to_string());
+    };
+
+    let app_for_chunk = app.clone();
+    let app_for_finish = app.clone();
+    let mut downloaded: u64 = 0;
+
+    update
+        .download_and_install(
+            move |chunk_length, content_length| {
+                downloaded = downloaded.saturating_add(chunk_length as u64);
+                let percent = content_length
+                    .filter(|&t| t > 0)
+                    .map(|t| (downloaded.saturating_mul(100) / t).min(100));
+                if let Some(main_wv) = app_for_chunk.get_webview("main") {
+                    let _ = main_wv.emit(
+                        "update-progress",
+                        json!({
+                            "stage": "downloading",
+                            "downloaded": downloaded,
+                            "total": content_length,
+                            "percent": percent,
+                        }),
+                    );
+                }
+            },
+            move || {
+                if let Some(main_wv) = app_for_finish.get_webview("main") {
+                    let _ = main_wv.emit(
+                        "update-progress",
+                        json!({
+                            "stage": "installing",
+                            "percent": 100,
+                        }),
+                    );
+                }
+            },
+        )
+        .await
+        .map_err(|e| format!("Erro ao baixar/instalar atualização: {}", e))?;
+
+    app.restart();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             if let Ok(dir) = app.path().app_config_dir() {
                 init_config_dir(dir);
@@ -1785,7 +1875,9 @@ pub fn run() {
             toggle_blackout,
             turn_off_screen,
             get_memory_usage,
-            trigger_alert
+            trigger_alert,
+            check_for_update,
+            install_update
         ])
         .build(tauri::generate_context!())
         .expect("Erro ao iniciar IdleDeck");
