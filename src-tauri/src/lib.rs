@@ -11,7 +11,10 @@ use config::{
 use credentials::{
     delete_credential, has_credential, hosts_match, read_credential, save_credential,
 };
-use monitor::{build_monitor_script, build_screen_dump_script};
+use monitor::{
+    build_element_picker_script, build_monitor_script, build_screen_dump_script,
+    build_stop_picker_script,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{fs, sync::Mutex, thread, time::Duration};
@@ -125,6 +128,23 @@ struct BridgeAlertPayload {
 struct BridgeMetricPayload {
     tab_id: String,
     value: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgePickedPayload {
+    tab_id: String,
+    selector: String,
+    sample_text: String,
+    #[serde(default)]
+    numeric_value: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgePickCancelPayload {
+    #[allow(dead_code)]
+    tab_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -857,6 +877,67 @@ fn save_screen_dump_internal(
 }
 
 fn handle_title_ipc(app: &AppHandle, title: &str) {
+    if let Some(json_str) = title.strip_prefix("__IDLEDECK_PICKED__") {
+        if let Ok(payload) = serde_json::from_str::<BridgePickedPayload>(json_str) {
+            let state = app.state::<AppState>();
+            let update_info = {
+                let mut guard = state.0.lock().unwrap();
+                let cooldown = guard.config.alerts.cooldown_minutes;
+                let mut found = None;
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == payload.tab_id) {
+                    tab.monitor.numeric_selector = payload.selector.clone();
+                    if let Some(val) = payload.numeric_value {
+                        tab.live_metric = Some(val);
+                    }
+                    found = Some((tab.name.clone(), tab.monitor.clone(), cooldown));
+                }
+                if found.is_some() {
+                    sync_config_tabs(&mut guard);
+                    found.map(|(name, mon, cd)| (name, mon, cd, guard.config.clone()))
+                } else {
+                    None
+                }
+            };
+
+            if let Some((tab_name, monitor, cooldown, updated_cfg)) = update_info {
+                save_config(&updated_cfg);
+                if let Some(wv) = app.get_webview(&payload.tab_id) {
+                    let mon_json =
+                        serde_json::to_string(&monitor).unwrap_or_else(|_| "{}".to_string());
+                    let name_json =
+                        serde_json::to_string(&tab_name).unwrap_or_else(|_| "\"Jogo\"".to_string());
+                    let js = format!(
+                        "window.__idleDeckMon = {}; window.__idleDeckTabName = {}; window.__idleDeckCooldownMin = {};",
+                        mon_json, name_json, cooldown
+                    );
+                    let _ = wv.eval(&js);
+                }
+                emit_ui_state(app, &state);
+            }
+
+            if let Some(main_wv) = app.get_webview("main") {
+                let _ = main_wv.emit(
+                    "picker-result",
+                    json!({
+                        "tabId": payload.tab_id,
+                        "selector": payload.selector,
+                        "sampleText": payload.sample_text,
+                        "numericValue": payload.numeric_value,
+                    }),
+                );
+            }
+        }
+        return;
+    }
+
+    if let Some(json_str) = title.strip_prefix("__IDLEDECK_PICK_CANCEL__") {
+        let _ = serde_json::from_str::<BridgePickCancelPayload>(json_str);
+        if let Some(main_wv) = app.get_webview("main") {
+            let _ = main_wv.emit("picker-cancelled", ());
+        }
+        return;
+    }
+
     if let Some(json_str) = title.strip_prefix("__IDLEDECK_METRIC__") {
         if let Ok(payload) = serde_json::from_str::<BridgeMetricPayload>(json_str) {
             let state = app.state::<AppState>();
@@ -1612,6 +1693,61 @@ async fn devtools_active(app: AppHandle, state: State<'_, AppState>) -> Result<(
 }
 
 #[tauri::command]
+async fn start_element_picker(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> Result<String, String> {
+    let (target_id, tab_name) = {
+        let guard = state.0.lock().unwrap();
+        let id = match tab_id {
+            Some(id) if !id.is_empty() => id,
+            _ => guard
+                .active_tab_id
+                .clone()
+                .ok_or_else(|| "Nenhuma aba ativa".to_string())?,
+        };
+        let name = guard
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.name.clone())
+            .ok_or_else(|| "Aba não encontrada".to_string())?;
+        (id, name)
+    };
+
+    select_tab_internal(&app, &state, target_id.clone(), true);
+
+    let Some(wv) = app.get_webview(&target_id) else {
+        return Err("Webview da aba não encontrado".to_string());
+    };
+
+    let script = build_element_picker_script(&target_id);
+    wv.eval(&script)
+        .map_err(|e| format!("Erro ao ativar seletor visual: {}", e))?;
+    Ok(tab_name)
+}
+
+#[tauri::command]
+async fn cancel_element_picker(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let ids: Vec<String> = state
+        .0
+        .lock()
+        .unwrap()
+        .tabs
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    let script = build_stop_picker_script();
+    for id in ids {
+        if let Some(wv) = app.get_webview(&id) {
+            let _ = wv.eval(script);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn dump_active_screen(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let active = {
         let guard = state.0.lock().unwrap();
@@ -2054,6 +2190,8 @@ pub fn run() {
             navigate_active,
             reload_active,
             devtools_active,
+            start_element_picker,
+            cancel_element_picker,
             dump_active_screen,
             save_screen_dump,
             toggle_mute_active,

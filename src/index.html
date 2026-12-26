@@ -208,6 +208,7 @@
     <div class="grupo">
       <button class="btn-outline" onclick="executarAcaoAba('rename')">Renomear</button>
       <button class="btn-outline" onclick="executarAcaoAba('fill-login')">Preencher login</button>
+      <button class="btn-outline" onclick="executarAcaoAba('pick-selector')">Escolher contador</button>
       <button class="btn-outline" onclick="executarAcaoAba('reload')">Recarregar</button>
       <button class="btn-outline" onclick="executarAcaoAba('split')">Dividir tela</button>
       <button class="btn-outline" onclick="executarAcaoAba('mute')">Mutar / Desmutar</button>
@@ -228,6 +229,11 @@
     <button class="icon-only" title="Fechar (Esc)" onclick="fecharUrlExterna()">
       <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
     </button>
+  </div>
+
+  <div id="pickerBar" class="picker-bar">
+    <span id="pickerLabel" class="picker-label">Modo Seleção: clique no número desejado na página</span>
+    <button class="btn-outline" onclick="cancelarSeletorVisual()">Cancelar (Esc)</button>
   </div>
 
   <div id="toast" class="toast" aria-live="polite"></div>

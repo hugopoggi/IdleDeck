@@ -594,3 +594,37 @@ body.compact #btnCompact svg { transform: rotate(180deg); }
   align-items: center;
   gap: 8px;
 }
+
+.picker-bar {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  background: #0c1929;
+  border-bottom: 1px solid #38bdf8;
+  padding: 0 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  z-index: 915;
+}
+.picker-bar.visivel { display: flex; }
+.picker-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #7dd3fc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.selector-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.selector-row input {
+  flex: 1;
+  min-width: 0;
+}

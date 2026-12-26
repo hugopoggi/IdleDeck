@@ -24,6 +24,7 @@ let actionTabId = null;
 let pendingExternalUrl = '';
 let availableUpdateVersion = null;
 let updatingNow = false;
+let pickerReturnToConfig = false;
 
 function showToast(message, kind = 'info') {
   const el = document.getElementById('toast');
@@ -107,6 +108,29 @@ listen('update-progress', ({ payload }) => {
     btn.textContent = `Baixando ${payload.percent}%`;
   } else {
     btn.textContent = 'Baixando...';
+  }
+});
+
+listen('picker-result', ({ payload }) => {
+  const bar = document.getElementById('pickerBar');
+  if (bar) bar.classList.remove('visivel');
+  if (payload && payload.numericValue !== null && payload.numericValue !== undefined) {
+    showToast(`Seletor salvo! Valor lido: ${payload.numericValue}`, 'success');
+  } else {
+    showToast('Seletor salvo (nenhum número encontrado ainda)', 'success');
+  }
+  if (pickerReturnToConfig) {
+    pickerReturnToConfig = false;
+    alternarPainel('config');
+  }
+});
+
+listen('picker-cancelled', () => {
+  const bar = document.getElementById('pickerBar');
+  if (bar) bar.classList.remove('visivel');
+  if (pickerReturnToConfig) {
+    pickerReturnToConfig = false;
+    alternarPainel('config');
   }
 });
 
@@ -434,6 +458,8 @@ function executarAcaoAba(acao) {
     if (tab && labelEl) iniciarRenomearAba(tab, labelEl);
   } else if (acao === 'fill-login') {
     invokeSafe('fill_tab_login', { tabId: id }, 'Login preenchido — pressione Enter');
+  } else if (acao === 'pick-selector') {
+    iniciarSeletorVisual(id, false);
   } else if (acao === 'reload') {
     invokeSafe('reload_tab', { tabId: id }, 'Recarregando aba');
   } else if (acao === 'split') {
@@ -547,6 +573,34 @@ function toggleSecret(inputId, btn) {
   if (btn) btn.innerHTML = showing ? SVG_EYE_OPEN : SVG_EYE_OFF;
 }
 
+function iniciarSeletorVisual(tabId, returnToConfig = false) {
+  pickerReturnToConfig = Boolean(returnToConfig);
+  fecharPaineis();
+  invoke('start_element_picker', { tabId })
+    .then((tabName) => {
+      const label = document.getElementById('pickerLabel');
+      if (label) {
+        label.textContent = `Modo Seleção (${tabName}): passe o mouse e clique no número desejado`;
+      }
+      const bar = document.getElementById('pickerBar');
+      if (bar) bar.classList.add('visivel');
+    })
+    .catch((err) => {
+      pickerReturnToConfig = false;
+      showToast(String(err || 'Erro ao iniciar seletor visual'), 'error');
+    });
+}
+
+function cancelarSeletorVisual() {
+  const bar = document.getElementById('pickerBar');
+  if (bar) bar.classList.remove('visivel');
+  invoke('cancel_element_picker').catch(() => {});
+  if (pickerReturnToConfig) {
+    pickerReturnToConfig = false;
+    alternarPainel('config');
+  }
+}
+
 function preencherLoginAtivo() {
   if (!activeTabId) return;
   invokeSafe('fill_tab_login', { tabId: activeTabId }, 'Login preenchido — pressione Enter');
@@ -630,7 +684,10 @@ function renderConfigPanel() {
           <div class="grid-2">
             <div class="field">
               <label>Seletor CSS do contador (ex: Pokébolas)</label>
-              <input class="f-selector" type="text" value="${escapeHtml(m.numericSelector || '')}" />
+              <div class="selector-row">
+                <input class="f-selector" type="text" value="${escapeHtml(m.numericSelector || '')}" />
+                <button type="button" class="btn-outline" title="Apontar e clicar no número dentro da aba" onclick="iniciarSeletorVisual('${escapeHtml(t.id)}', true)">Escolher na tela</button>
+              </div>
             </div>
             <div class="field">
               <label>Intervalo de checagem (seg)</label>
@@ -817,6 +874,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.getElementById('blackout').classList.contains('visivel')) {
       desativarBlackout();
+    } else if (document.getElementById('pickerBar').classList.contains('visivel')) {
+      cancelarSeletorVisual();
     } else if (document.getElementById('externalUrlBar').classList.contains('visivel')) {
       fecharUrlExterna();
     } else if (document.getElementById('tabActionBar').classList.contains('visivel')) {

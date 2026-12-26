@@ -329,3 +329,248 @@ pub fn build_screen_dump_script(tab_name: &str) -> String {
         name_json = name_json
     )
 }
+
+pub fn build_element_picker_script(tab_id: &str) -> String {
+    let id_json = serde_json::to_string(tab_id).unwrap_or_else(|_| "\"tab\"".to_string());
+    format!(
+        r#"
+(function() {{
+  if (typeof window.__idleDeckStopPicker === 'function') {{
+    window.__idleDeckStopPicker();
+  }}
+
+  const TAB_ID = {id_json};
+  let savedTitle = document.title;
+
+  function sendPickerTitle(prefix, obj) {{
+    if (!document.title.startsWith('__IDLEDECK_')) {{
+      savedTitle = document.title;
+    }}
+    document.title = prefix + JSON.stringify(obj);
+    setTimeout(() => {{
+      if (document.title.startsWith('__IDLEDECK_')) {{
+        document.title = savedTitle;
+      }}
+    }}, 80);
+  }}
+
+  const highlight = document.createElement('div');
+  highlight.setAttribute('data-idledeck-picker', '1');
+  highlight.style.cssText = [
+    'position:fixed',
+    'pointer-events:none',
+    'z-index:2147483646',
+    'border:2px solid #38bdf8',
+    'background:rgba(56,189,248,0.14)',
+    'border-radius:4px',
+    'box-sizing:border-box',
+    'display:none'
+  ].join(';');
+
+  const tooltip = document.createElement('div');
+  tooltip.setAttribute('data-idledeck-picker', '1');
+  tooltip.style.cssText = [
+    'position:fixed',
+    'pointer-events:none',
+    'z-index:2147483647',
+    'background:#0f172a',
+    'color:#f8fafc',
+    'border:1px solid #38bdf8',
+    'border-radius:6px',
+    'padding:4px 8px',
+    'font:600 11px/1.3 "Segoe UI",system-ui,sans-serif',
+    'box-shadow:0 4px 12px rgba(0,0,0,0.45)',
+    'max-width:280px',
+    'white-space:nowrap',
+    'overflow:hidden',
+    'text-overflow:ellipsis',
+    'display:none'
+  ].join(';');
+
+  document.documentElement.appendChild(highlight);
+  document.documentElement.appendChild(tooltip);
+
+  function parseNumeric(txt) {{
+    const digits = (txt || '').replace(/[.,]/g, '').match(/\d+/);
+    return digits ? parseInt(digits[0], 10) : null;
+  }}
+
+  function isUnique(sel, target) {{
+    try {{
+      const list = document.querySelectorAll(sel);
+      return list.length === 1 && list[0] === target;
+    }} catch (_) {{
+      return false;
+    }}
+  }}
+
+  function buildUniqueSelector(el) {{
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) {{
+      const idSel = '#' + CSS.escape(el.id);
+      if (isUnique(idSel, el)) return idSel;
+    }}
+    const testId = el.getAttribute('data-testid');
+    if (testId) {{
+      const testSel = '[data-testid="' + testId.replace(/"/g, '\\"') + '"]';
+      if (isUnique(testSel, el)) return testSel;
+    }}
+
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement && depth < 10) {{
+      let part = cur.tagName.toLowerCase();
+      if (cur.id) {{
+        const idSel = '#' + CSS.escape(cur.id);
+        parts.unshift(idSel);
+        const full = parts.join(' > ');
+        if (isUnique(full, el)) return full;
+        break;
+      }}
+
+      if (cur.className && typeof cur.className === 'string') {{
+        const cls = cur.className
+          .trim()
+          .split(/\s+/)
+          .filter((c) => c && !/[:\[\]\/!@]/.test(c))
+          .slice(0, 2);
+        if (cls.length) {{
+          part += '.' + cls.map((c) => CSS.escape(c)).join('.');
+        }}
+      }}
+
+      const parent = cur.parentElement;
+      if (parent) {{
+        const sameTag = Array.from(parent.children).filter((s) => s.tagName === cur.tagName);
+        if (sameTag.length > 1) {{
+          const idx = sameTag.indexOf(cur) + 1;
+          part += ':nth-of-type(' + idx + ')';
+        }}
+      }}
+
+      parts.unshift(part);
+      const candidate = parts.join(' > ');
+      if (isUnique(candidate, el)) return candidate;
+      cur = parent;
+      depth++;
+    }}
+
+    return parts.join(' > ');
+  }}
+
+  function isOverlay(el) {{
+    return !el || (el.hasAttribute && el.hasAttribute('data-idledeck-picker'));
+  }}
+
+  function onMove(e) {{
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (isOverlay(el) || el === document.documentElement || el === document.body) {{
+      highlight.style.display = 'none';
+      tooltip.style.display = 'none';
+      return;
+    }}
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    highlight.style.left = rect.left + 'px';
+    highlight.style.top = rect.top + 'px';
+    highlight.style.width = rect.width + 'px';
+    highlight.style.height = rect.height + 'px';
+    highlight.style.display = 'block';
+
+    const rawText = (el.textContent || '').trim().replace(/\s+/g, ' ');
+    const shortText = rawText.length > 28 ? rawText.slice(0, 28) + '...' : rawText;
+    const num = parseNumeric(rawText);
+    tooltip.textContent = num !== null
+      ? shortText + '  →  valor: ' + num
+      : (shortText || el.tagName.toLowerCase()) + '  →  sem número';
+
+    const tipX = Math.min(Math.max(8, e.clientX + 12), window.innerWidth - 290);
+    const tipY = rect.top > 34 ? rect.top - 28 : Math.min(rect.bottom + 6, window.innerHeight - 30);
+    tooltip.style.left = tipX + 'px';
+    tooltip.style.top = tipY + 'px';
+    tooltip.style.display = 'block';
+  }}
+
+  function blockEvent(e) {{
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }}
+
+  function onClick(e) {{
+    if (e.button !== 0) return;
+    blockEvent(e);
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (isOverlay(el) || el === document.documentElement || el === document.body) return;
+
+    const selector = buildUniqueSelector(el);
+    const sampleText = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    const numericValue = parseNumeric(sampleText);
+
+    cleanup();
+    sendPickerTitle('__IDLEDECK_PICKED__', {{
+      tabId: TAB_ID,
+      selector: selector,
+      sampleText: sampleText,
+      numericValue: numericValue
+    }});
+  }}
+
+  function onKeyDown(e) {{
+    if (e.key === 'Escape') {{
+      blockEvent(e);
+      cleanup();
+      sendPickerTitle('__IDLEDECK_PICK_CANCEL__', {{ tabId: TAB_ID }});
+    }}
+  }}
+
+  const events = [
+    ['mousemove', onMove],
+    ['mousedown', blockEvent],
+    ['pointerdown', blockEvent],
+    ['mouseup', blockEvent],
+    ['pointerup', blockEvent],
+    ['click', onClick],
+    ['keydown', onKeyDown]
+  ];
+
+  function cleanup() {{
+    for (const [name, fn] of events) {{
+      window.removeEventListener(name, fn, true);
+    }}
+    highlight.remove();
+    tooltip.remove();
+    if (window.__idleDeckStopPicker === cleanup) {{
+      delete window.__idleDeckStopPicker;
+    }}
+  }}
+
+  for (const [name, fn] of events) {{
+    window.addEventListener(name, fn, true);
+  }}
+  window.__idleDeckStopPicker = cleanup;
+}})();
+"#,
+        id_json = id_json
+    )
+}
+
+pub fn build_stop_picker_script() -> &'static str {
+    "if (window.__idleDeckStopPicker) { window.__idleDeckStopPicker(); }"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_script_embeds_tab_id_and_protocol_prefix() {
+        let script = build_element_picker_script("tab-\"alpha\"");
+        assert!(script.contains(r#"const TAB_ID = "tab-\"alpha\"";"#));
+        assert!(script.contains("__IDLEDECK_PICKED__"));
+        assert!(script.contains("__IDLEDECK_PICK_CANCEL__"));
+        assert!(build_stop_picker_script().contains("__idleDeckStopPicker"));
+    }
+}

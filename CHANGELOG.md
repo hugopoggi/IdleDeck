@@ -7,6 +7,9 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Adicionado
+- **Seletor Visual ("Apontar e Clicar")** para capturar seletores CSS diretamente na tela do jogo (disponível em **Configurações → Escolher na tela** e no menu de botão direito da aba **Escolher contador**), com destaque visual, preview ao vivo do valor numérico e salvamento automático no `config.json`.
+
 ## [1.5.0] - 2026-12-26
 
 ### Adicionado
