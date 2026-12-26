@@ -7,6 +7,9 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Corrigido
+- Desabilitado o interceptador nativo de drag-and-drop do Tauri nas abas de jogo (`disable_drag_drop_handler`) e na janela principal (`dragDropEnabled: false`) para restaurar o arrastar e soltar HTML5 no Windows (ex.: arrastar Pokémon/itens dentro do jogo e reordenar abas).
+
 ## [1.3.0] - 2026-12-24
 
 ### Adicionado

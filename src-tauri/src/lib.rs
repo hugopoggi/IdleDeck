@@ -828,6 +828,7 @@ fn spawn_tab_webview(
         .data_directory(session_dir)
         .additional_browser_args(BROWSER_ARGS)
         .background_color(Color(12, 13, 16, 255))
+        .disable_drag_drop_handler()
         .initialization_script(&init_script)
         .on_new_window(move |url, _features| {
             if matches!(url.scheme(), "http" | "https") {
