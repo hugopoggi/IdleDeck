@@ -1,4 +1,5 @@
 mod config;
+mod credentials;
 mod monitor;
 mod tray;
 mod win_desktop;
@@ -6,6 +7,9 @@ mod win_desktop;
 use config::{
     init_config_dir, load_config, now_millis, resolve_dump_path, sanitize_id, save_config,
     AlertsConfig, AppConfig, InitialTabConfig, TabMonitorConfig, TabPreset,
+};
+use credentials::{
+    delete_credential, has_credential, hosts_match, read_credential, save_credential,
 };
 use monitor::{build_monitor_script, build_screen_dump_script};
 use serde::{Deserialize, Serialize};
@@ -47,6 +51,7 @@ pub(crate) struct TabRecord {
     pub last_alert_text: Option<String>,
     pub live_metric: Option<i64>,
     pub monitor: TabMonitorConfig,
+    pub saved_username: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +69,8 @@ struct TabDto {
     last_alert_text: Option<String>,
     live_metric: Option<i64>,
     monitor: TabMonitorConfig,
+    has_credentials: bool,
+    saved_username: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -196,6 +203,7 @@ enum ShortcutAction {
     OpenNewTab,
     ReopenClosedTab,
     ToggleConfig,
+    FillLogin,
 }
 
 fn map_accelerator_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<ShortcutAction> {
@@ -216,6 +224,7 @@ fn map_accelerator_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Opti
         0x54 if shift => Some(ShortcutAction::ReopenClosedTab),
         0x54 => Some(ShortcutAction::OpenNewTab),
         0xBC if !shift => Some(ShortcutAction::ToggleConfig),
+        0x4C if !shift => Some(ShortcutAction::FillLogin),
         _ => None,
     }
 }
@@ -456,6 +465,7 @@ fn reopen_closed_tab_internal(app: &AppHandle, state: &State<AppState>) -> Resul
     )?;
 
     let updated_cfg = {
+        let saved_username = has_credential(&tab_id);
         let mut guard = state.0.lock().unwrap();
         guard.tabs.push(TabRecord {
             id: tab_id.clone(),
@@ -468,6 +478,7 @@ fn reopen_closed_tab_internal(app: &AppHandle, state: &State<AppState>) -> Resul
             last_alert_text: None,
             live_metric: None,
             monitor: item.monitor,
+            saved_username,
         });
         guard.active_tab_id = Some(tab_id);
         sync_config_tabs(&mut guard);
@@ -584,7 +595,120 @@ fn dispatch_shortcut_action(app: AppHandle, action: ShortcutAction) {
                 let _ = main_wv.emit("shortcut-action", "toggle-config");
             }
         }
+        ShortcutAction::FillLogin => {
+            let active_id = state.0.lock().unwrap().active_tab_id.clone();
+            if let Some(id) = active_id {
+                match fill_login_internal(&app, &state, &id) {
+                    Ok(()) => emit_toast(&app, "Login preenchido — pressione Enter", "success"),
+                    Err(err) => emit_toast(&app, &err, "error"),
+                }
+            }
+        }
     }
+}
+
+fn build_autofill_script(username: &str, password: &str) -> String {
+    let user_json = serde_json::to_string(username).unwrap_or_else(|_| "\"\"".to_string());
+    let pass_json = serde_json::to_string(password).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"
+(function() {{
+  function isVisible(el) {{
+    if (!el || el.disabled || el.readOnly) return false;
+    const r = el.getBoundingClientRect();
+    return (el.offsetParent !== null) || (r.width > 0 && r.height > 0);
+  }}
+  function setNativeValue(el, val) {{
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (setter && setter.set) {{
+      setter.set.call(el, val);
+    }} else {{
+      el.value = val;
+    }}
+    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  }}
+  const passInputs = Array.from(document.querySelectorAll('input[type="password"]')).filter(isVisible);
+  const passEl = passInputs[0];
+  if (!passEl) return;
+
+  const scope = passEl.form || document;
+  const candidates = Array.from(
+    scope.querySelectorAll('input[type="text"], input[type="email"], input[type="tel"], input:not([type])')
+  ).filter(isVisible);
+
+  let userEl = null;
+  for (const c of candidates) {{
+    if (c.compareDocumentPosition(passEl) & Node.DOCUMENT_POSITION_FOLLOWING) {{
+      userEl = c;
+    }}
+  }}
+  if (!userEl && scope !== document) {{
+    const docCandidates = Array.from(
+      document.querySelectorAll('input[type="text"], input[type="email"], input[type="tel"], input:not([type])')
+    ).filter(isVisible);
+    for (const c of docCandidates) {{
+      if (c.compareDocumentPosition(passEl) & Node.DOCUMENT_POSITION_FOLLOWING) {{
+        userEl = c;
+      }}
+    }}
+  }}
+
+  if (userEl) setNativeValue(userEl, {user_json});
+  setNativeValue(passEl, {pass_json});
+
+  const submitBtn = passEl.form
+    ? passEl.form.querySelector('button[type="submit"], input[type="submit"]')
+    : null;
+  if (submitBtn && isVisible(submitBtn)) {{
+    submitBtn.focus();
+  }} else {{
+    passEl.focus();
+  }}
+}})();
+"#,
+        user_json = user_json,
+        pass_json = pass_json
+    )
+}
+
+fn fill_login_internal(
+    app: &AppHandle,
+    state: &State<AppState>,
+    tab_id: &str,
+) -> Result<(), String> {
+    let configured_url = {
+        let guard = state.0.lock().unwrap();
+        let Some(tab) = guard.tabs.iter().find(|t| t.id == tab_id) else {
+            return Err("Aba não encontrada".to_string());
+        };
+        tab.url.clone()
+    };
+
+    let Some(wv) = app.get_webview(tab_id) else {
+        return Err("Webview da aba não encontrado".to_string());
+    };
+
+    let current_url = wv
+        .url()
+        .map_err(|e| format!("Não foi possível ler URL atual: {}", e))?
+        .to_string();
+
+    if !hosts_match(&configured_url, &current_url) {
+        return Err("Domínio atual diferente do configurado nesta aba".to_string());
+    }
+
+    let Some(mut cred) = read_credential(tab_id)? else {
+        return Err("Nenhuma credencial salva para esta aba".to_string());
+    };
+
+    let script = build_autofill_script(&cred.username, &cred.password);
+    cred.password.clear();
+
+    wv.eval(&script)
+        .map_err(|e| format!("Erro ao preencher login: {}", e))?;
+    let _ = wv.set_focus();
+    Ok(())
 }
 
 pub(crate) struct AppState(pub Mutex<InnerState>);
@@ -973,6 +1097,8 @@ pub(crate) fn emit_ui_state(app: &AppHandle, state: &State<AppState>) {
                 last_alert_text: t.last_alert_text.clone(),
                 live_metric: t.live_metric,
                 monitor: t.monitor.clone(),
+                has_credentials: t.saved_username.is_some(),
+                saved_username: t.saved_username.clone(),
             })
             .collect();
 
@@ -1060,6 +1186,7 @@ async fn init_workspace(app: AppHandle, state: State<'_, AppState>) -> Result<()
             cooldown,
         )?;
 
+        let saved_username = has_credential(&tab_id);
         let mut guard = state.0.lock().unwrap();
         if guard.active_tab_id.is_none() {
             guard.active_tab_id = Some(tab_id.clone());
@@ -1075,6 +1202,7 @@ async fn init_workspace(app: AppHandle, state: State<'_, AppState>) -> Result<()
             last_alert_text: None,
             live_metric: None,
             monitor: item.monitor,
+            saved_username,
         });
     }
 
@@ -1283,6 +1411,7 @@ async fn create_tab(
     )?;
 
     let updated_cfg = {
+        let saved_username = has_credential(&tab_id);
         let mut guard = state.0.lock().unwrap();
         guard.tabs.push(TabRecord {
             id: tab_id.clone(),
@@ -1295,6 +1424,7 @@ async fn create_tab(
             last_alert_text: None,
             live_metric: None,
             monitor,
+            saved_username,
         });
         guard.active_tab_id = Some(tab_id);
         sync_config_tabs(&mut guard);
@@ -1311,6 +1441,62 @@ async fn create_tab(
 async fn open_external_url(url: String) -> Result<(), String> {
     let valid = validate_external_url(&url)?;
     open_url_in_browser(&valid)
+}
+
+#[tauri::command]
+async fn save_tab_credentials(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let trimmed_user = username.trim().to_string();
+    save_credential(&tab_id, &trimmed_user, &password)?;
+    {
+        let mut guard = state.0.lock().unwrap();
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.saved_username = Some(trimmed_user);
+        }
+    }
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_tab_credentials(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<(), String> {
+    delete_credential(&tab_id)?;
+    {
+        let mut guard = state.0.lock().unwrap();
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.saved_username = None;
+        }
+    }
+    emit_ui_state(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn fill_tab_login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> Result<(), String> {
+    let target_id = match tab_id {
+        Some(id) if !id.is_empty() => id,
+        _ => state
+            .0
+            .lock()
+            .unwrap()
+            .active_tab_id
+            .clone()
+            .ok_or_else(|| "Nenhuma aba ativa".to_string())?,
+    };
+    fill_login_internal(&app, &state, &target_id)
 }
 
 #[tauri::command]
@@ -1862,6 +2048,9 @@ pub fn run() {
             reopen_closed_tab,
             toggle_compact_mode,
             open_external_url,
+            save_tab_credentials,
+            delete_tab_credentials,
+            fill_tab_login,
             navigate_active,
             reload_active,
             devtools_active,
@@ -1954,6 +2143,10 @@ mod shortcut_tests {
         assert_eq!(
             map_accelerator_shortcut(0xBC, true, false, false),
             Some(ShortcutAction::ToggleConfig)
+        );
+        assert_eq!(
+            map_accelerator_shortcut(0x4C, true, false, false),
+            Some(ShortcutAction::FillLogin)
         );
     }
 

@@ -562,3 +562,35 @@ body.compact #btnCompact svg { transform: rotate(180deg); }
 .card-collapsible.collapsed .card-body { display: none; }
 .card-chevron { transition: transform 0.15s; color: var(--text-muted); }
 .card-collapsible.collapsed .card-chevron { transform: rotate(-90deg); }
+
+.vault-box {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--bg-base);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vault-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.vault-status {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.vault-status.saved {
+  color: #6ee7b7;
+}
+.vault-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -43,6 +43,9 @@
 
       <div class="grupo">
         <!-- Áudio e Visualização -->
+        <button id="btnFillLogin" class="icon-only" title="Preencher login salvo da aba ativa (Ctrl+L)" onclick="preencherLoginAtivo()">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+        </button>
         <button id="btnMuteTab" class="icon-only" title="Mutar / Desmutar aba ativa" onclick="invoke('toggle_mute_active')"></button>
         <button id="btnMuteAll" class="icon-only" title="Mutar / Desmutar todas as abas" onclick="alternarMuteGeral()">
           <svg class="ico" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
@@ -204,6 +207,7 @@
     <span id="tabActionTitle" class="tab-action-title">Aba</span>
     <div class="grupo">
       <button class="btn-outline" onclick="executarAcaoAba('rename')">Renomear</button>
+      <button class="btn-outline" onclick="executarAcaoAba('fill-login')">Preencher login</button>
       <button class="btn-outline" onclick="executarAcaoAba('reload')">Recarregar</button>
       <button class="btn-outline" onclick="executarAcaoAba('split')">Dividir tela</button>
       <button class="btn-outline" onclick="executarAcaoAba('mute')">Mutar / Desmutar</button>

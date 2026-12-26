@@ -293,6 +293,13 @@ listen('tabs-updated', ({ payload }) => {
       const btnMuteTab = document.getElementById('btnMuteTab');
       btnMuteTab.innerHTML = tab.muted ? SVG_VOL_OFF : SVG_VOL_ON;
       btnMuteTab.classList.toggle('ativo', Boolean(tab.muted));
+      const btnFill = document.getElementById('btnFillLogin');
+      if (btnFill) {
+        btnFill.classList.toggle('ativo', Boolean(tab.hasCredentials));
+        btnFill.title = tab.hasCredentials
+          ? `Preencher login (${tab.savedUsername || 'salvo'}) — Ctrl+L`
+          : 'Nenhuma credencial salva (configure em Configurações)';
+      }
       activeZoom = tab.zoom || 1.0;
       document.getElementById('btnZoomVal').textContent = Math.round(activeZoom * 100) + '%';
     }
@@ -425,6 +432,8 @@ function executarAcaoAba(acao) {
     const tabEl = document.querySelector(`.tab[data-tab-id="${CSS.escape(id)}"]`);
     const labelEl = tabEl && tabEl.querySelector('span:not(.tab-dot):not(.tab-icon-btn):not(.tab-metric)');
     if (tab && labelEl) iniciarRenomearAba(tab, labelEl);
+  } else if (acao === 'fill-login') {
+    invokeSafe('fill_tab_login', { tabId: id }, 'Login preenchido — pressione Enter');
   } else if (acao === 'reload') {
     invokeSafe('reload_tab', { tabId: id }, 'Recarregando aba');
   } else if (acao === 'split') {
@@ -538,6 +547,48 @@ function toggleSecret(inputId, btn) {
   if (btn) btn.innerHTML = showing ? SVG_EYE_OPEN : SVG_EYE_OFF;
 }
 
+function preencherLoginAtivo() {
+  if (!activeTabId) return;
+  invokeSafe('fill_tab_login', { tabId: activeTabId }, 'Login preenchido — pressione Enter');
+}
+
+function salvarCredenciaisAba(btn) {
+  const card = btn.closest('.card[data-tab-id]');
+  if (!card) return;
+  const tabId = card.getAttribute('data-tab-id');
+  const userEl = card.querySelector('.f-cred-user');
+  const passEl = card.querySelector('.f-cred-pass');
+  const username = (userEl && userEl.value.trim()) || '';
+  const password = (passEl && passEl.value) || '';
+  if (!username || !password) {
+    showToast('Preencha usuário e senha para salvar no Cofre', 'error');
+    return;
+  }
+  invoke('save_tab_credentials', { tabId, username, password })
+    .then(() => {
+      if (passEl) passEl.value = '';
+      showToast('Credenciais salvas no Cofre do Windows', 'success');
+      if (openPanel === 'config') {
+        setTimeout(() => renderConfigPanel(), 80);
+      }
+    })
+    .catch((err) => showToast(String(err || 'Erro ao salvar credenciais'), 'error'));
+}
+
+function removerCredenciaisAba(btn) {
+  const card = btn.closest('.card[data-tab-id]');
+  if (!card) return;
+  const tabId = card.getAttribute('data-tab-id');
+  invoke('delete_tab_credentials', { tabId })
+    .then(() => {
+      showToast('Credenciais removidas do Cofre', 'info');
+      if (openPanel === 'config') {
+        setTimeout(() => renderConfigPanel(), 80);
+      }
+    })
+    .catch((err) => showToast(String(err || 'Erro ao remover credenciais'), 'error'));
+}
+
 function toggleCardAccordion(headerEl) {
   const card = headerEl.closest('.card-collapsible');
   if (card) card.classList.toggle('collapsed');
@@ -600,6 +651,20 @@ function renderConfigPanel() {
             <div class="checks" style="grid-column: span 2; padding-bottom: 5px;">
               <label><input class="f-reload-disc" type="checkbox" ${m.autoReloadOnDisconnect ? 'checked' : ''} /> Recarregar ao desconectar</label>
               <label><input class="f-reload-freeze" type="checkbox" ${m.autoReloadOnFreeze ? 'checked' : ''} /> Recarregar ao travar</label>
+            </div>
+          </div>
+          <div class="vault-box">
+            <div class="vault-head">
+              <span>Login Seguro (Cofre do Windows)</span>
+              <span class="vault-status${t.hasCredentials ? ' saved' : ''}">${t.hasCredentials ? `Salvo: ${escapeHtml(t.savedUsername || 'sim')}` : 'Nenhuma credencial salva'}</span>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>Usuário / E-mail</label><input class="f-cred-user" type="text" value="${escapeHtml(t.savedUsername || '')}" placeholder="usuario@exemplo.com" /></div>
+              <div class="field"><label>Senha (salva apenas no Cofre do Windows)</label><input class="f-cred-pass" type="password" value="" placeholder="Digite a senha para salvar..." /></div>
+            </div>
+            <div class="vault-actions">
+              <button type="button" class="btn-outline" onclick="salvarCredenciaisAba(this)">Salvar no Cofre</button>
+              ${t.hasCredentials ? '<button type="button" class="btn-danger" onclick="removerCredenciaisAba(this)">Remover</button>' : ''}
             </div>
           </div>
         </div>
