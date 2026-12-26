@@ -1,6 +1,6 @@
 {
   "name": "idledeck",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Multi-tab game client anti-hibernação em Tauri v2",
   "scripts": {
     "tauri": "tauri",
