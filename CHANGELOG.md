@@ -7,6 +7,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-26
+
 ### Adicionado
 - Cofre seguro de login por aba usando o **Cofre de Credenciais do Windows** (`CredWriteW` / `CredReadW` / `CredDeleteW`) — nenhuma senha é gravada no `config.json` nem enviada de volta para a UI.
 - Preenchimento em 1 clique (botão 🔑 na barra ou menu de ações da aba) e atalho **`Ctrl+L`**, com trava estrita de domínio/porta/esquema (anti-phishing) e sem envio automático (anti-loop).
